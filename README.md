@@ -1,3 +1,5 @@
+> **2026-11-28 현재 버전:** 같은 URL에서 12개 조합을 무작위 순서로 한 번씩 수행하고, 브라우저 재접속 시 다음 과업으로 이어집니다. 일본어/영어 전환, 수령 방식 단일 선택(대면·택배박스·오키하이·편의점), 초기/후속 선택 기록·최종 설문을 지원합니다. 2일 대안은 우선 기존 Flexible 요금으로 수락할 수 있습니다. 최신 실행·데이터·미정 설정은 [SEQUENTIAL_EXPERIMENT.md](SEQUENTIAL_EXPERIMENT.md)를 보세요. 아래는 이전 구현 기록입니다.
+
 # Delivery-window choice study
 
 A developing research prototype for customer delivery-window choice, sequential route planning, and environmental information in checkout. The repository includes a Japanese participant flow, a route-planning engine, and computational experiments on an OpenStreetMap network in Taito-ku, Tokyo.

@@ -1,161 +1,434 @@
-const SURVEY_VERSION = "3.1-JP-Taito-Flex";
-const params = new URLSearchParams(location.search);
-const participantId = params.get("pid") || sessionStorage.getItem("taitoParticipant") || `JP${Date.now().toString().slice(-8)}`;
-sessionStorage.setItem("taitoParticipant", participantId);
-const STORAGE_KEY = `nudgeStaticV1:${participantId}`;
-const requestedCondition = params.get("condition") || "default_green_combined";
-const NUDGE_MODE = ["control","green_label","default_green_combined"].includes(requestedCondition) ? requestedCondition : "default_green_combined";
-const initialState = { participant_id:participantId, session_id:crypto.randomUUID?.()||`S${Date.now()}`, assigned_condition:NUDGE_MODE, requested_condition:requestedCondition, survey_version:SURVEY_VERSION, started_at:new Date().toISOString(), current_step:1, cart:{}, delivery:null, option_exposures:[], exposure_history:[], selected_option:null, survey:null, events:[], routing_state:null, routing_evaluation:null, booking_after:null };
-let state; try { state=JSON.parse(localStorage.getItem(STORAGE_KEY))||structuredClone(initialState) } catch { state=structuredClone(initialState) }
-if(state.participant_id!==participantId || state.survey_version!==SURVEY_VERSION || state.assigned_condition!==NUDGE_MODE) state=structuredClone(initialState);
-let routingData, ready;
-const STATIC_DELIVERY = window.NUDGE_STUDY_CONFIG.staticDelivery;
-const safe = TaitoUI.escape;
-const number = TaitoUI.num;
-const products=[
-  {id:"detergent",name:"ナチュラル洗濯洗剤",price:680,unit:"1L",image:"assets/laundry-detergent.png",desc:"無香料・液体タイプ"},
-  {id:"toothbrush",name:"デイリー歯ブラシ",price:498,unit:"4本入り",image:"assets/toothbrush-4pack.png",desc:"やわらか極細毛"},
-  {id:"cable",name:"USB-C 充電ケーブル",price:899,unit:"1m",image:"assets/usb-c-cable.png",desc:"急速充電対応"},
-  {id:"tissue",name:"トイレットペーパー",price:798,unit:"12ロール",image:"assets/toilet-paper-12roll.png",desc:"無香料・3枚重ね"}
-];
-const parcelAttributes = {detergent:{kg:1.1,litres:2},toothbrush:{kg:.15,litres:.5},cable:{kg:.1,litres:.4},tissue:{kg:1.4,litres:24}};
-const parcel = () => entries().reduce((a,p)=>({weightKg:a.weightKg+parcelAttributes[p.id].kg*p.quantity,litres:a.litres+parcelAttributes[p.id].litres*p.quantity}),{weightKg:0,litres:0});
-const yen=n=>`¥${n.toLocaleString("ja-JP")}`;
-const save=()=>localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
-const log=(name,data={})=>{state.events.push({event_name:name,timestamp:new Date().toISOString(),step:state.current_step,...data});save()};
-const entries=()=>products.filter(p=>state.cart[p.id]).map(p=>({...p,quantity:state.cart[p.id]}));
-const total=()=>entries().reduce((s,p)=>s+p.price*p.quantity,0);
-const field=(name,label,options,required=true)=>`<label class="field-group"><span>${label} ${required?'<em>*</em>':'<small>任意</small>'}</span><select name="${name}" ${required?'required':''}><option value="">選択してください</option>${options.map(x=>`<option>${x}</option>`).join("")}</select></label>`;
-const likert=(items)=>items.map(([name,text])=>`<fieldset class="likert-question"><p>${text} <em>*</em></p><div class="likert-scale">${[1,2,3,4,5].map(v=>`<label><input type="radio" name="${name}" value="${v}" required><span data-value="${v}">${v}</span></label>`).join("")}</div><div class="likert-labels"><span>まったくそう思わない</span><span>非常にそう思う</span></div></fieldset>`).join("");
-
-document.body.innerHTML=`
-<header class="site-header"><a class="brand" href="#"><span class="brand-mark">研</span><span>配送選択研究</span></a><div class="header-cart">カート <b id="headerCartCount">0</b></div><div class="secure-label">研究用の模擬注文 · 実際の決済はありません</div></header>
-<main class="page-shell"><section class="progress-panel"><div class="progress-meta"><span id="progressLabel"></span><span id="progressCount"></span></div><div class="progress-track"><div id="progressBar" class="progress-bar"></div></div><ol class="progress-steps">${["商品選択","お届け先","配送日","注文確認","アンケート"].map((x,i)=>`<li data-progress-step="${i+1}">${x}</li>`).join("")}</ol></section>
-<section id="step1" class="step"><div class="section-heading"><p class="eyebrow">ONLINE STORE</p><h1>商品を選んでください</h1><p>必要な商品をカートに入れ、レジに進んでください。</p></div><div class="shop-layout"><div id="productGrid" class="product-grid"></div><aside class="cart-panel"><h2>ショッピングカート <span id="cartCount">0</span></h2><div id="cartItems" class="cart-items"></div><div class="cart-total"><span>小計（税込）</span><strong id="cartTotal"></strong></div><p id="cartError" class="form-error"></p><button id="cartContinue" class="button checkout full-button">レジに進む</button></aside></div></section>
-<section id="step2" class="step"><div class="section-heading"><p class="eyebrow">DELIVERY DETAILS</p><h1>お届け先と受取方法</h1><p>日本国内の配送先と、置き配などの受取方法を設定します。</p></div><form id="deliveryForm" class="form-card" novalidate><div class="privacy-note"><span>🔒</span><div><strong>個人情報について</strong><br>実在の氏名、部屋番号、オートロック番号は入力しないでください。</div></div><div class="form-grid"><label class="field-group"><span>郵便番号 <em>*</em></span><input name="postalCode" inputmode="numeric" pattern="[0-9]{3}-?[0-9]{4}" placeholder="123-4567" required></label>${field("prefecture","都道府県",["東京都","神奈川県","埼玉県","千葉県","大阪府","京都府","愛知県","福岡県","北海道","その他"])}<label class="field-group full-width"><span>市区町村・番地 <em>*</em></span><input name="addressLine" placeholder="例：文京区千駄木3-39-1" required></label><label class="field-group full-width"><span>建物名 <small>任意</small></span><input name="buildingName" placeholder="例：サンプルレジデンス"></label>${field("buildingType","住居タイプ",["戸建て","マンション・アパート","オフィス","その他"])}<fieldset class="field-group"><legend>エレベーター <span class="required">*</span></legend><div class="segmented">${["あり","なし","該当なし"].map(x=>`<label><input type="radio" name="elevator" value="${x}" required><span>${x}</span></label>`).join("")}</div></fieldset><fieldset class="field-group full-width"><legend>受取方法 <span class="required">*</span></legend><div class="reception-grid">${[["🚪","置き配（玄関）","玄関前にお届け"],["📦","宅配ボックス","非対面で受取"],["🤝","対面受取","手渡しで受取"],["🏪","コンビニ受取","指定店舗で受取"]].map(([i,n,d])=>`<label><input type="radio" name="receptionMethod" value="${n}" required><span>${i} <b>${n}</b><small>${d}</small></span></label>`).join("")}</div></fieldset><label class="field-group full-width"><span>配送指示 <small>任意</small></span><textarea name="specialCondition" rows="2" placeholder="暗証番号は入力しないでください"></textarea></label></div><p id="deliveryError" class="form-error"></p><div class="action-row"><button class="button secondary" type="button" data-back="1">カートに戻る</button><button class="button primary" type="submit">配送日を選ぶ →</button></div></form></section>
-<section id="step3" class="step"><div class="section-heading"><p class="eyebrow">DELIVERY OPTIONS</p><h1>お届け日時を選んでください</h1><p>配送のまとめやすさ、環境負荷、配送員の作業負担を比較できます。</p></div><div id="dynamicNotice" class="dynamic-notice"></div><div id="deliveryOptions" class="delivery-options"></div><p id="optionError" class="form-error"></p><div class="action-row"><button class="button secondary" data-back="2">お届け先を変更</button><button id="optionContinue" class="button primary">この配送日時にする →</button></div></section>
-<section id="step4" class="step"><div class="section-heading"><p class="eyebrow">ORDER REVIEW</p><h1>注文内容を確認</h1><p>この操作で実際の注文や決済は発生しません。</p></div><div class="checkout-layout"><div><div class="review-card"><h2>お届け先・商品</h2><div id="cartSummary" class="mini-cart"></div><dl id="deliverySummary"></dl></div><div class="review-card"><h2>お届け予定</h2><div id="optionSummary"></div></div></div><aside class="order-total"><button id="confirmOrder" class="button checkout full-button">模擬注文を確定する</button><p>実際の請求は行われません。</p><div id="reviewTotal"></div></aside></div><div class="action-row"><button class="button secondary" data-back="3">配送日時を変更</button></div></section>
-<section id="step5" class="step"><div class="section-heading"><p class="eyebrow">POST-SURVEY</p><h1>配送選択についてお聞かせください</h1></div><form id="surveyForm" novalidate><article class="survey-section"><span class="section-number">01</span><h2>選択理由</h2><fieldset class="question"><legend>最も重視した理由 <em>*</em></legend><div class="radio-list" id="reasonChoices"></div></fieldset><div id="influenceQuestions"></div></article><article class="survey-section"><span class="section-number">02</span><h2>情報の認識</h2><div id="perceptionQuestions"></div></article><article class="survey-section"><span class="section-number">03</span><h2>態度・意識</h2><div id="attitudeQuestions"></div></article><article class="survey-section"><span class="section-number">04</span><h2>回答者属性</h2><div id="demographicQuestions" class="form-grid"></div></article><article class="survey-section"><span class="section-number">05</span><h2>自由回答</h2><textarea name="openFeedback" rows="4" placeholder="ご意見があればお聞かせください"></textarea></article><p id="surveyError" class="form-error"></p><div class="action-row"><button class="button secondary" id="surveyBack" type="button">注文内容に戻る</button><button class="button primary" type="submit">アンケートを送信 →</button></div></form></section>
-<section id="step6" class="step complete-panel"><div class="complete-icon">✓</div><p class="eyebrow">COMPLETE</p><h1>ご参加ありがとうございました</h1><p id="submissionMessage">模擬注文と回答を保存しました。</p><div id="submissionStatus" class="submission-status"></div><div class="participant-ticket"><span>参加者ID</span><strong id="completeParticipantId"></strong></div><div class="complete-actions"><button id="nextOrder" class="button primary">次の模擬注文へ</button><button id="downloadJson" class="button secondary">JSON</button><button id="downloadCsv" class="button secondary">CSV</button></div><button id="restartStudy" class="text-button danger">テストデータを削除して最初から</button></section></main><footer><span>日本の配送選択行動研究プロトタイプ</span><span>Survey version ${SURVEY_VERSION}</span></footer>`;
-document.querySelector('#step2 .section-heading h1').textContent='台東区のお届け先と受取方法';
-document.querySelector('#step2 .section-heading p:not(.eyebrow)').textContent='配送地点と受取方法を選び、配送日時の選択へ進んでください。';
-deliveryForm.innerHTML=`<div class="model-note"><strong>配送先の選択</strong><br>地図上の仮想のお届け先を選んでください。表示するCO₂と作業時間は研究用の仮の値で、経路計算や実測によるものではありません。実際の個人情報は不要です。</div>
-<div class="location-layout"><div class="location-fields"><label class="field-group"><span>配送地点 <em>*</em></span><select name="destinationId" id="destinationSelect" required><option value="">道路データを読み込み中…</option></select></label><p class="availability-hint">地図の紫色の点からも選択できます。各地点は実際の建物位置を使った仮想の注文先です。</p><div class="parcel-readout" id="parcelReadout"></div><div class="parcel-readout"><strong>出発拠点：元浅草営業所</strong><br>台東区元浅草4丁目7-9<br>翌日配送・研究用の模擬注文</div>
-</div><div id="destinationMap" aria-live="polite"></div></div><div class="form-grid">
-<label class="field-group"><span>住居タイプ <em>*</em></span><select name="buildingType" required><option value="">選択してください</option><option value="house">戸建て</option><option value="apartment">マンション・アパート</option><option value="office">オフィス</option></select></label>
-<label class="field-group"><span>エレベーター <em>*</em></span><select name="elevator" required><option value="">選択してください</option><option value="yes">あり</option><option value="no">なし</option><option value="na">該当なし</option></select></label>
-<label class="field-group"><span>受取方法 <em>*</em></span><select name="receptionMethod" required><option value="">選択してください</option><option value="doorstep">置き配（玄関）</option><option value="locker">宅配ボックス</option><option value="handover">対面受取</option></select></label>
-<label class="field-group"><span>対面で受け取れる時間 <em>*</em></span><select name="availability" required><option value="all">10:00–22:00</option><option value="morning">10:00–12:00のみ</option><option value="afternoon">12:00–22:00</option><option value="late">16:00–22:00</option></select><small class="availability-hint">置き配・宅配ボックスでは在宅時間による制限はありません。</small></label></div>
-<p id="deliveryError" class="form-error" role="alert"></p><div class="action-row"><button class="button secondary" type="button" data-back="1">カートに戻る</button><button id="calculateDelivery" class="button primary" type="submit" disabled>配送日時を選ぶ →</button></div>`;
-deliveryOptions.classList.add('taito-cards');
-document.querySelector('#step3 .section-heading p:not(.eyebrow)').textContent='お届け日時を選んでください。CO₂と作業時間は研究用に設定した仮の値です。';
-if(params.has('research')) document.querySelector('footer').insertAdjacentHTML('beforeend','<a class="research-link" href="routing-lab.html">연구자 계산실</a>');
-function invalidateCalculation(){state.selected_option=null;state.routing_evaluation=null;state.option_exposures=[];state.booking_after=null;delete state.order_confirmed_at;save()}
-function refreshDestinationMap(){if(routingData)TaitoUI.map(destinationMap,routingData,{destinationId:destinationSelect.value,onPick:id=>{destinationSelect.value=id;destinationSelect.dispatchEvent(new Event('change',{bubbles:true}))}})}
-function updateParcel(){const p=parcel();parcelReadout.textContent=`荷物の想定：${number(p.weightKg,2)} kg · ${number(p.litres,1)} L（商品数量から計算）`}
-deliveryForm.addEventListener('change',e=>{invalidateCalculation();if(e.target.name==='destinationId')refreshDestinationMap();log('delivery_input_changed',{field:e.target.name,value:e.target.value})});
-
-function showStep(n){state.current_step=n;save();document.querySelectorAll(".step").forEach((x,i)=>x.classList.toggle("active",i===n-1));const labels=["商品選択","お届け先","配送日","注文確認","アンケート"];
- const v=Math.min(n,5);document.getElementById("progressLabel").textContent=n===6?"完了":labels[v-1];document.getElementById("progressCount").textContent=n===6?"完了":`${v} / 5`;document.getElementById("progressBar").style.width=`${n===6?100:v*20}%`;document.querySelectorAll("[data-progress-step]").forEach(x=>x.classList.toggle("active",+x.dataset.progressStep<=v));document.querySelector(".progress-panel").hidden=n===6;log("page_viewed",{page:n});scrollTo({top:0,behavior:"smooth"})}
-function renderProducts(){productGrid.innerHTML=products.map(p=>`<article class="product-card"><div class="product-image">${p.image?`<img src="${p.image}" alt="${p.name}">`:p.icon}</div><p class="stock">在庫あり</p><h3>${p.name}</h3><div class="product-meta">${p.desc} · ${p.unit}</div><div class="product-bottom"><span class="product-price">${yen(p.price)}</span><button class="add-product" data-add="${p.id}">カートに入れる</button></div></article>`).join("");document.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>changeCart(b.dataset.add,1));renderCart()}
-function changeCart(id,d){invalidateCalculation();state.cart[id]=Math.max(0,(state.cart[id]||0)+d);if(!state.cart[id])delete state.cart[id];save();renderCart();updateParcel();log(d>0?"add_to_cart":"remove_from_cart",{product_id:id})}
-function renderCart(){const items=entries(),count=items.reduce((s,x)=>s+x.quantity,0);cartCount.textContent=count;headerCartCount.textContent=count;cartTotal.textContent=yen(total());cartItems.innerHTML=items.length?items.map(x=>`<div class="cart-item"><strong>${x.name}</strong><span>${yen(x.price*x.quantity)}</span><div class="quantity-control"><button data-minus="${x.id}">−</button><span>${x.quantity}</span><button data-plus="${x.id}">+</button></div></div>`).join(""):`<p class="empty-cart">カートは空です。</p>`;document.querySelectorAll("[data-minus]").forEach(b=>b.onclick=()=>changeCart(b.dataset.minus,-1));document.querySelectorAll("[data-plus]").forEach(b=>b.onclick=()=>changeCart(b.dataset.plus,1))}
-function formData(form){return Object.fromEntries(new FormData(form))}
-function staticOptions(){
-  const d=state.delivery;
-  const available={all:[600,1320],morning:[600,720],afternoon:[720,1320],late:[960,1320]}[d.availability]||[600,1320];
-  const range=d.receptionMethod==='handover'?available:[600,1320];
-  const start=range[0],end=range[1];
-  const time=m=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
-  const date=new Date(state.started_at);date.setDate(date.getDate()+1);
-  const dateLabel=new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',weekday:'short',timeZone:'Asia/Tokyo'}).format(date);
-  const common={feasible:true,date:dateLabel,fee:0,metric_source:'research_placeholder',routing_method:'none',calculation_model_version:'static-v1'};
-  state.option_exposures=[
-    {...common,id:'static_2h',kind:'narrow',time:`${time(start)}–${time(start+120)}`,isEarliest:true,isRecommended:false,...STATIC_DELIVERY.narrow},
-    {...common,id:'static_flexible',kind:'flexible',time:`${time(start)}–${time(end)}`,isEarliest:false,isRecommended:end-start>120,...STATIC_DELIVERY.flexible}
-  ];
-  state.routing_evaluation={method:'none',modelVersion:'static-v1'};
-  state.delivery={...d,destination:routingData.points.find(p=>p.id===d.destinationId),parcel:parcel(),choice_model:'static-v1',metric_source:'research_placeholder'};
-  state.exposure_history.push({exposed_at:new Date().toISOString(),input:structuredClone(state.delivery),options:structuredClone(state.option_exposures)});
-  log('static_options_presented',{metric_source:'research_placeholder',options:state.option_exposures});
-  return state.option_exposures;
+/* Bilingual delivery-choice study. One saved browser session, twelve unique tasks. */
+'use strict';
+const Engine = window.DeliveryExperiment;
+const CONFIG = window.DELIVERY_EXPERIMENT_CONFIG;
+const VERSION = CONFIG.version;
+const STORAGE_KEY = 'delivery-study:sequential12:v1';
+const SAFE = window.TaitoUI.escape;
+const $ = id => document.getElementById(id);
+const iso = () => new Date().toISOString();
+const uuid = () => crypto.randomUUID();
+const random = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
+const yen = amount => `¥${amount.toLocaleString('en-US')}`;
+let storageAvailable = true;
+let staleTab = false;
+let study;
+try { study = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { storageAvailable = false; }
+if (study && study.survey_version === '4.1-EN-Sequential12') {
+  const previous=study.survey_version;
+  // Preserve all existing progress, choices and the original protocol snapshot.
+  try { localStorage.setItem(`${STORAGE_KEY}:backup:${previous}:${study.session_id}`,JSON.stringify(study)); } catch { storageAvailable=false; }
+  study.tasks.forEach(t=>{t.survey_version ||= previous;});
+  if(study.completed_at)study.final_survey_version ||= previous;
+  if(study.active){study.active.resumed_from_version=previous;study.active.survey_version=VERSION;}
+  study.version_history ||= [];study.version_history.push({from:previous,to:VERSION,at:iso()});
+  study.survey_version=VERSION;
 }
-async function renderOptions(recalculate=false){
-  const opts=recalculate||!state.routing_evaluation?staticOptions():state.option_exposures;
-  opts.forEach(o=>{o.displayed_nudge=NUDGE_MODE!=='control'&&o.kind==='flexible'?'まとめて配送に協力':null;o.nudge_presentation='label-v1'});
-  if(state.selected_option)state.selected_option=opts.find(o=>o.id===state.selected_option.id)||null;
-  if(!state.selected_option&&NUDGE_MODE==='default_green_combined'){
-    const best=opts.find(o=>o.feasible&&o.isRecommended);
-    if(best){state.selected_option=best;log('delivery_option_defaulted',{delivery_option_id:best.id,nudge_mode:NUDGE_MODE})}
-  }
+if (!study || study.survey_version !== VERSION) study = Engine.createStudy(uuid(), VERSION, random, uuid);
+const save = () => {
+  if(staleTab)return;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(study)); storageAvailable = true; }
+  catch { storageAvailable = false; }
+  if ($('storageWarning')) $('storageWarning').hidden = storageAvailable;
+};
+// On a NEW visit, advance only if the previous task was fully completed.
+if (!study.active && study.tasks.length < 12) study.active = Engine.newTask(study);
+save();
+const active = () => study.active;
+const event = (name, data = {}) => {
+  if(staleTab)return;
+  if (active()) active().events.push({event_name: name, timestamp: iso(), task_number: active().task_number, ...data});
   save();
-  const place=routingData.points.find(p=>p.id===state.delivery.destinationId);
-  dynamicNotice.innerHTML=`<strong>${safe(place.name)}</strong> への翌日の配送候補です。<small>CO₂と作業時間は研究用に設定した仮の値です。経路計算・実測値ではありません。</small>`;
-  deliveryOptions.innerHTML=opts.map(o=>{
-    if(!o.feasible)return `<article class="delivery-card unavailable-slot"><span class="option-tag">選択できません</span><h3>翌日 ${safe(o.date)}</h3><h4>${o.time}</h4><p class="unavailable-reason">${o.reason==='receiving_window'?'指定した対面受取時間の範囲外です。':'既存の予約・荷物容量・勤務時間を守れる経路が見つかりません。'}</p></article>`;
-    const recommended=o.kind==='flexible'&&NUDGE_MODE!=='control',selected=state.selected_option?.id===o.id;
-    return `<label class="delivery-card ${selected?'selected':''} ${recommended?'recommended-slot':''}"><input type="radio" name="deliveryOption" value="${o.id}" ${selected?'checked':''}>
-      <span class="option-tag ${recommended?'green-label':''}">${recommended?'まとめて配送に協力':o.isEarliest?'最も早い配送枠':'時間おまかせ配送'}</span>
-      <h3>翌日 ${safe(o.date)}</h3><h4>${o.time}</h4><p>${o.kind==='flexible'?'この時間内でお届けします。':'指定された受取可能時間に合わせた2時間枠です。'}</p><div class="fee">配送料 無料</div>
-      <div class="metric-list"><div><span>CO₂（仮の値）</span><b>${number(o.additionalCO2Kg,2)} kg</b></div><div><span>作業時間（仮の値）</span><b>${number(o.additionalActiveMinutes,1)} 分</b></div></div>
-      </label>`;
-  }).join('');
-  optionError.textContent=opts.some(o=>o.feasible)?'':'選択できる配送枠がありません。荷物数量または受取条件を変更してください。';
-  optionContinue.disabled=!opts.some(o=>o.feasible);
-  document.querySelectorAll('[name=deliveryOption]').forEach(x=>x.onchange=()=>{
-    state.selected_option=state.option_exposures.find(o=>o.id===x.value);state.booking_after=null;delete state.order_confirmed_at;save();
-    document.querySelectorAll('.delivery-card').forEach(c=>c.classList.toggle('selected',c.contains(x)));
-    optionError.textContent='';drawSelectedRoute();log('delivery_option_clicked',{delivery_option_id:x.value,nudge_mode:NUDGE_MODE});
+};
+const products = [
+  {id:'detergent', name:'Laundry detergent', price:680, unit:'1 litre', image:'assets/laundry-detergent.png', description:'Unscented liquid detergent'},
+  {id:'toothbrush', name:'Everyday toothbrushes', price:498, unit:'Pack of 4', image:'assets/toothbrush-4pack.png', description:'Soft bristles'},
+  {id:'cable', name:'USB-C charging cable', price:899, unit:'1 metre', image:'assets/usb-c-cable.png', description:'Everyday charging cable'},
+  {id:'tissue', name:'Toilet paper', price:798, unit:'12 rolls', image:'assets/toilet-paper-12roll.png', description:'Unscented, 3-ply'}
+];
+const selectedProducts = () => products.filter(p => active()?.cart[p.id]).map(p => ({...p, quantity: active().cart[p.id]}));
+const subtotal = () => selectedProducts().reduce((sum,p) => sum + p.price * p.quantity, 0);
+const selectField = (name, title, options, hint='') => `<label class="field-group"><span>${title} <em>*</em></span><select name="${name}" required><option value="">Please select</option>${options.map(([value,label]) => `<option value="${value}">${label}</option>`).join('')}</select>${hint?`<small>${hint}</small>`:''}</label>`;
+const likert = (name,title) => `<fieldset class="likert-question"><legend>${title} <em>*</em></legend><div class="likert-scale">${[1,2,3,4,5,6,7].map(n=>`<label><input type="radio" name="${name}" value="${n}" required><span data-value="${n}">${n}</span></label>`).join('')}</div><div class="likert-labels"><span>Strongly disagree</span><span>Strongly agree</span></div></fieldset>`;
+const traits = [
+ ['environmental_concern','I consider the environmental impact important when choosing a delivery service.'],
+ ['driver_workload_concern','I consider drivers’ workload important when choosing a delivery service.'],
+ ['price_sensitivity','Differences in delivery fees strongly influence my delivery choice.'],
+ ['speed_importance','Receiving my order as quickly as possible is important to me.'],
+ ['precision_importance','Knowing the delivery time window precisely is important to me.'],
+ ['schedule_control','I prefer to choose the delivery schedule myself.']
+];
+let network = null;
+let surveyPage = false;
+let lastFocus = null;
+let sendInProgress = false;
+
+document.body.innerHTML = `
+<header class="site-header"><a class="brand" href="#" aria-label="Delivery Study"><span class="brand-mark">D</span><span>Delivery Study</span></a><div class="secure-label">Simulated shopping · No payment or actual delivery</div></header>
+<main class="page-shell">
+<div id="storageWarning" class="storage-warning" role="alert" hidden>Your progress cannot be saved in this browser. Please enable website storage before continuing.</div>
+<section class="task-banner" aria-live="polite"><div><span class="eyebrow">DELIVERY CHOICE STUDY</span><strong id="taskTitle"></strong></div><span id="completedCount"></span></section>
+<section class="progress-panel"><div class="progress-meta"><span id="progressLabel"></span><span id="progressCount"></span></div><div class="progress-track"><div id="progressBar" class="progress-bar"></div></div><ol class="progress-steps">${['Products','Receiving conditions','Delivery options','Review'].map((label,i)=>`<li data-progress-step="${i+1}">${label}</li>`).join('')}</ol></section>
+<section id="step1" class="step"><div class="section-heading"><p class="eyebrow">ONLINE STORE</p><h1>Choose your products</h1><p>Add household essentials to your cart, then continue to delivery details.</p></div><div class="shop-layout"><div id="productGrid" class="product-grid"></div><aside class="cart-panel"><h2>Your cart <span id="cartCount">0</span></h2><div id="cartItems" class="cart-items"></div><div class="cart-total"><span>Product subtotal</span><strong id="cartTotal"></strong></div><p id="cartError" class="form-error" role="alert"></p><button id="cartContinue" class="button primary full-button">Continue</button></aside></div></section>
+<section id="step2" class="step"><div class="section-heading"><p class="eyebrow">DELIVERY DETAILS</p><h1>Your receiving conditions</h1><p>Choose a hypothetical delivery location. For the questions below, answer about your actual receiving situation.</p></div>
+<form id="deliveryForm" class="form-card" novalidate>
+<div class="model-note"><strong>A hypothetical location, your real receiving conditions</strong><br>The map provides a simulated delivery destination. No home address, absence schedule, name, or access code is required.</div>
+<div class="location-layout"><div class="location-fields"><label class="field-group"><span>Hypothetical delivery location <em>*</em></span><select name="destination_id" id="destinationSelect" required><option value="">Please select</option><option value="simulated">Simulated location in Taito, Tokyo</option></select></label><p class="availability-hint">Select a point on the map or use the list. This is not a request for your home address.</p></div><div id="destinationMap"><p class="availability-hint">Loading the location map…</p></div></div>
+<h2 class="form-subheading">Home and receiving access</h2><div class="form-grid">
+${selectField('housing_type','Housing type',[['detached','Detached house'],['apartment','Apartment / condominium'],['dormitory_other','Dormitory / other']])}
+</div>
+<fieldset class="question reception-question"><legend>How would you like to receive this order? <em>*</em></legend><div class="reception-grid">${[
+ ['face_to_face','Hand delivery','Receive the parcel in person.'],
+ ['parcel_box','Delivery box','Have the parcel placed in a delivery box you can use.'],
+ ['doorstep','Unattended doorstep delivery','Have the parcel left at your doorstep.'],
+ ['convenience_pickup','Convenience-store pickup','Collect the parcel from a convenience-store pickup point.']
+].map(([value,title,description])=>`<label><input type="radio" name="reception_method" value="${value}" required><span><b>${title}</b><small>${description}</small></span></label>`).join('')}</div></fieldset>
+<p id="deliveryError" class="form-error" role="alert"></p><div class="action-row"><button class="button secondary" type="button" data-back="1">Back to products</button><button class="button primary" type="submit">View delivery options</button></div></form></section>
+<section id="step3" class="step"><div class="section-heading"><p class="eyebrow">DELIVERY OPTIONS</p><h1>Choose your delivery option</h1><p>Compare the services below and select the option you prefer.</p></div><div id="deliveryNotice" class="model-note"></div><div id="initialMessage" hidden></div><div id="deliveryOptions" class="delivery-options taito-cards"></div><p id="optionError" class="form-error" role="alert"></p><div class="action-row"><button class="button secondary" type="button" data-back="2">Back to receiving conditions</button><button id="optionContinue" class="button primary">Next</button></div></section>
+<section id="step4" class="step"><div class="section-heading"><p class="eyebrow">ORDER REVIEW</p><h1>Review your choice</h1><p>Confirming completes this task. No order will be placed and no payment will be taken.</p></div><div class="checkout-layout"><div><article class="review-card"><h2>Products and receiving conditions</h2><div id="cartSummary" class="mini-cart"></div><dl id="deliverySummary"></dl></article><article class="review-card"><h2>Selected delivery</h2><div id="optionSummary"></div></article></div><aside class="order-total"><div id="reviewTotal"></div><button id="confirmOrder" class="button primary full-button">Confirm and complete this task</button><p>Your choice will be saved for this study.</p></aside></div></section>
+<section id="step5" class="step"><div class="section-heading"><p class="eyebrow">FINAL QUESTIONNAIRE</p><h1>A few final questions</h1><p>All 12 choice tasks are complete. Please answer these questions once to finish the study.</p></div><form id="surveyForm" novalidate><article class="survey-section"><span class="section-number">01</span><h2>Shopping preferences and experience</h2>${traits.map(([name,title])=>likert(name,title)).join('')}${selectField('shopping_frequency','Monthly online shopping frequency',[['0','0 orders'],['1','1–2 orders'],['2','3–5 orders'],['3','6–9 orders'],['4','10 or more orders']],'Average over the last 3 months. Include physical goods; exclude restaurant delivery and digital products.')}</article>
+<article class="survey-section"><span class="section-number">02</span><h2>About you</h2><div class="form-grid">
+${selectField('age_group','Age group',[['18_24','18–24'],['25_34','25–34'],['35_44','35–44'],['45_54','45–54'],['55_64','55–64'],['65_plus','65 or above'],['prefer_not','Prefer not to say']])}
+${selectField('gender','Gender',[['female','Female'],['male','Male'],['other','Other'],['prefer_not','Prefer not to say']])}
+${selectField('employment','Employment / activity status',[['employee','Employee'],['self_employed','Self-employed / freelance'],['student','Student'],['care','Homemaking / caregiving'],['retired','Retired'],['other','Other'],['prefer_not','Prefer not to say']])}
+${selectField('work_arrangement','Work / study arrangement',[['onsite','Mostly on site'],['remote','Mostly from home'],['hybrid','Hybrid'],['na','Not applicable']])}
+${selectField('household_size','Household size',[['1','1 person'],['2','2 people'],['3','3 people'],['4_plus','4 or more people']])}
+</div><p class="availability-hint">Housing type was recorded with your receiving conditions.</p></article>
+<article class="survey-section"><span class="section-number">03</span><h2>Your experience</h2>${likert('reuse_intention','I would use this website again when purchasing similar products.')}${likert('choice_satisfaction','Overall, I am satisfied with the delivery choices I made in this study.')}</article>
+<p id="surveyError" class="form-error" role="alert"></p><div class="action-row end"><button id="submitSurvey" class="button primary" type="submit">Submit and finish</button></div></form></section>
+<section id="step6" class="step complete-panel"><div class="complete-icon">✓</div><p class="eyebrow">PROGRESS SAVED</p><h1 id="completeTitle"></h1><p id="completeMessage"></p><p id="submissionStatus" class="submission-status" aria-live="polite"></p><div class="complete-actions"><button id="nextTask" class="button primary">Continue to the next task</button><button id="openSurvey" class="button primary" hidden>Complete the final questionnaire</button><button id="downloadJson" class="button secondary">Download JSON</button><button id="downloadCsv" class="button secondary">Download choice data (CSV)</button><button id="retryUpload" class="button secondary" hidden>Retry saving online</button></div></section>
+<aside id="researchPanel" class="model-note" hidden></aside>
+</main><footer><span>Delivery choice research prototype</span><span>Study version ${SAFE(VERSION)}</span></footer>
+<dialog id="followupDialog" aria-labelledby="followupQuestion"><div class="window-bar"><span class="window-dot red" aria-hidden="true"></span><span class="window-dot yellow" aria-hidden="true"></span><span class="window-dot green" aria-hidden="true"></span><span class="window-divider" aria-hidden="true"></span></div><div class="modal-content"><h2 id="followupQuestion"></h2><div id="followupSummary" class="offer-summary"></div><p id="offerNotice" class="availability-hint" hidden></p><div class="modal-actions"><button id="keepExpress" class="button secondary">Keep express delivery</button><button id="acceptFollowup" class="button primary"></button></div></div></dialog>`;
+
+function showStep(n) {
+  if (active() && n <= 4) active().current_step = n;
+  surveyPage = n === 5;
+  document.querySelectorAll('.step').forEach((el,index) => el.classList.toggle('active', index + 1 === n));
+  document.querySelector('.progress-panel').hidden = n > 4;
+  const labels = ['Products','Receiving conditions','Delivery options','Review'];
+  $('progressLabel').textContent = labels[n-1] || 'Complete';
+  $('progressCount').textContent = `${Math.min(n,4)} / 4`;
+  $('progressBar').style.width = `${Math.min(n,4)*25}%`;
+  document.querySelectorAll('[data-progress-step]').forEach(el => el.classList.toggle('active', +el.dataset.progressStep <= n));
+  $('taskTitle').textContent = active() ? `Task ${active().task_number} of 12` : (study.completed_at ? 'Study complete' : 'Choice tasks complete');
+  $('completedCount').textContent = `${study.tasks.length} / 12 tasks completed`;
+  save();
+  window.scrollTo({top:0,behavior:'instant'});
+  if (n <= 4) event('page_viewed',{page:n});
+  renderResearchPanel();
+}
+function renderResearchPanel() {
+  const research = new URLSearchParams(location.search).has('research');
+  $('researchPanel').hidden = !research;
+  if (!research) return;
+  const condition = active()?.condition;
+  $('researchPanel').textContent = condition ? `Research preview: ${condition.id}. Alternative-offer fee: ${yen(Engine.fees(condition,CONFIG).flexible_2d)} (provisionally follows Flexible). Browser-based assignment balances counts within a completed participant, not positions across all participants.` : 'Research preview: all choice tasks saved.';
+}
+function renderProducts() {
+  $('productGrid').innerHTML = products.map(p=>`<article class="product-card"><div class="product-image"><img src="${p.image}" alt="${p.name}"></div><p class="stock">In stock</p><h3>${p.name}</h3><div class="product-meta">${p.description} · ${p.unit}</div><div class="product-bottom"><span class="product-price">${yen(p.price)}</span><button class="add-product" data-add="${p.id}" type="button">Add to cart</button></div></article>`).join('');
+  document.querySelectorAll('[data-add]').forEach(button=>button.onclick=()=>changeCart(button.dataset.add,1));
+  renderCart();
+}
+function resetUnconfirmedChoice() {
+  const t = active();
+  if (t?.initial_confirmed_at) return;
+  t.selection = null; t.exposures = []; t.default_applied = false; t.express_window = null;
+}
+function changeCart(id,amount) {
+  if (!active() || active().initial_confirmed_at) return;
+  resetUnconfirmedChoice();
+  active().cart[id] = Math.max(0,(active().cart[id]||0)+amount);
+  if (!active().cart[id]) delete active().cart[id];
+  event(amount>0?'product_added':'product_removed',{product_id:id});
+  renderCart();
+}
+function renderCart() {
+  const entries = selectedProducts();
+  $('cartCount').textContent = entries.reduce((sum,p)=>sum+p.quantity,0);
+  $('cartTotal').textContent = yen(subtotal());
+  $('cartItems').innerHTML = entries.length ? entries.map(p=>`<div class="cart-item"><strong>${p.name}</strong><span>${yen(p.price*p.quantity)}</span><div class="quantity-control"><button data-minus="${p.id}" type="button" aria-label="Remove one ${p.name}">−</button><span>${p.quantity}</span><button data-plus="${p.id}" type="button" aria-label="Add one ${p.name}">+</button></div></div>`).join('') : '<p class="empty-cart">Your cart is empty.</p>';
+  document.querySelectorAll('[data-minus]').forEach(button=>button.onclick=()=>changeCart(button.dataset.minus,-1));
+  document.querySelectorAll('[data-plus]').forEach(button=>button.onclick=()=>changeCart(button.dataset.plus,1));
+}
+function restoreForm(form,values) {
+  Object.entries(values||{}).forEach(([key,value])=>{
+    form.querySelectorAll(`[name="${key}"]`).forEach(el=>{ if(el.type==='radio') el.checked=el.value===String(value); else el.value=value; });
   });
-  drawSelectedRoute();
 }
-function drawSelectedRoute(){
-  // No route calculation or preview in this version.
-
+function refreshMap() {
+  if (!network) return;
+  TaitoUI.map($('destinationMap'),network,{destinationId:$('destinationSelect').value,onPick:id=>{
+    $('destinationSelect').value=id;
+    $('destinationSelect').dispatchEvent(new Event('change',{bubbles:true}));
+  }});
+  const caption=$('destinationMap').querySelector('.map-caption');
+  if(caption) caption.innerHTML='<span>■ Depot　<span class="purple">●</span> Hypothetical location　<span class="orange">●</span> Selected</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
+  const map=$('destinationMap').querySelector('svg'); if(map) map.setAttribute('aria-label','Hypothetical delivery locations in Taito, Tokyo');
+  const depot=$('destinationMap').querySelector('.map-label'); if(depot && depot.textContent.includes('拠点')) depot.textContent='Depot';
 }
-function renderReview(){
-  cartSummary.innerHTML=entries().map(x=>`<div>${safe(x.name)} × ${x.quantity} · ${yen(x.price*x.quantity)}</div>`).join('')+`<strong>商品小計 ${yen(total())}</strong>`;
-  const d=state.delivery,labels={house:'戸建て',apartment:'マンション・アパート',office:'オフィス',doorstep:'置き配（玄関）',locker:'宅配ボックス',handover:'対面受取'};
-  deliverySummary.innerHTML=[['配送地点',d.destination.name],['住居',labels[d.buildingType]],['受取方法',labels[d.receptionMethod]],['荷物',`${number(d.parcel.weightKg,2)} kg · ${number(d.parcel.litres,1)} L`]].map(([a,b])=>`<dt>${a}</dt><dd>${safe(b)}</dd>`).join('');
-  const o=state.selected_option;
-  optionSummary.innerHTML=`<div class="summary-option"><span class="option-tag">選択済み</span><h3>翌日 ${safe(o.date)} ${o.time}</h3><p>配送料 ${yen(o.fee)} · CO₂（仮の値） ${number(o.additionalCO2Kg,2)} kg</p><p>作業時間（仮の値） ${number(o.additionalActiveMinutes,1)} 分</p>${o.displayed_nudge?`<span class="option-tag green-label">${safe(o.displayed_nudge)}</span>`:''}</div>`;
-  reviewTotal.innerHTML=`<span>商品の小計</span><b>${yen(total())}</b><span>配送料</span><b>${yen(o.fee)}</b><strong>ご請求額</strong><strong>${yen(total()+o.fee)}</strong>`;
+function dateLabel(addDays) {
+  const date=new Date(active().order_date); date.setDate(date.getDate()+addDays);
+  return new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',weekday:'short',timeZone:'Asia/Tokyo'}).format(date);
 }
-function renderSurvey(){reasonChoices.innerHTML=["配送日時の便利さ","配送料","環境情報","配送員の負担","おすすめ表示","普段の習慣","その他"].map(x=>`<label><input type="radio" name="choice_reason" value="${x}" required><span>${x}</span></label>`).join("");influenceQuestions.innerHTML=likert([["time_influence","配送日時の便利さが選択に影響した"],["co2_influence","CO₂情報が選択に影響した"],["nudge_influence","おすすめ表示が選択に影響した"]]);perceptionQuestions.innerHTML=likert([["information_comprehension","提示情報は理解しやすかった"],["information_trust","提示情報は信頼できると感じた"]]);attitudeQuestions.innerHTML=likert([["environmental_attitude","環境問題に関心がある"],["green_delivery_intention","可能であれば環境負荷の少ない配送を選びたい"],["courier_welfare_attitude","配送員の労働環境を重視する"]]);demographicQuestions.innerHTML=field("age_group","年齢層",["18–29歳", "30–39歳","40–49歳","50–59歳","60歳以上","回答しない"])+field("gender","性別",["女性","男性","ノンバイナリー・その他","回答しない"],false)+field("online_shopping_frequency","オンライン購買頻度",["ほとんど利用しない","月1–2回","週1回","週2–3回","週4回以上"])}
-async function submitRemote(){if(['localhost','127.0.0.1','::1','[::1]'].includes(location.hostname)){submissionStatus.textContent='ローカル確認用として保存しました。外部データベースには送信していません。';return}const c=window.NUDGE_STUDY_CONFIG||{};const publicUrl=c.supabaseUrl||`https://${c.supabaseProjectRef}.supabase.co`;if(!publicUrl||!c.supabasePublishableKey){submissionStatus.textContent="オンライン送信先が未設定のため、このブラウザに保存しました。";return}try{const res=await fetch(`${publicUrl.replace(/\/$/,"")}/rest/v1/study_submissions`,{method:"POST",headers:{apikey:c.supabasePublishableKey,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({participant_id:state.participant_id,session_id:state.session_id,assigned_condition:state.assigned_condition,selected_option_id:state.selected_option?.id,survey_version:SURVEY_VERSION,cart_items:entries(),delivery_information:state.delivery,option_exposures:state.option_exposures,selected_option:state.selected_option,survey_responses:state.survey,event_log:state.events,client_started_at:state.started_at,client_submitted_at:state.submitted_at})});if(!res.ok)throw Error(res.status);submissionStatus.textContent="回答を研究データベースに送信しました。"}catch{submissionStatus.textContent="オンライン送信に失敗しました。JSONまたはCSVを保存してください。"}}
-cartContinue.onclick=()=>{if(!entries().length){cartError.textContent='商品を1点以上選んでください。';return}updateParcel();showStep(2)};
-deliveryForm.onsubmit=async e=>{
-  e.preventDefault();if(!e.currentTarget.checkValidity()){e.currentTarget.reportValidity();deliveryError.textContent='必須項目を入力してください。';return}
-  calculateDelivery.disabled=true;calculateDelivery.textContent='配送日時を準備中…';deliveryError.textContent='';
-  try{await ready;state.delivery=formData(deliveryForm);invalidateCalculation();await renderOptions(true);showStep(3)}
-  catch(error){deliveryError.textContent=`配送日時を表示できませんでした。${error.message} ページを再読み込みしてください。`;log('options_display_failed',{message:error.message})}
-  finally{calculateDelivery.disabled=false;calculateDelivery.textContent='配送日時を選ぶ →'}
+function exposureOptions() {
+  const price=Engine.fees(active().condition,CONFIG);
+  return [
+    {id:'express',label:'Express delivery',fee:price.express,lead_days:1,window_hours:2,available:true},
+    {id:'flexible_3d',label:'Flexible delivery',fee:price.flexible,lead_days_max:3,window_hours:null,available:true}
+  ];
+}
+function renderOptions() {
+  const t=active(); if(!t) return;
+  if(!t.exposures.length) {
+    t.exposures=exposureOptions();
+    event('initial_options_shown',{options:t.exposures,initial_intervention:t.condition.initial});
+  }
+  if(t.condition.initial==='default' && !t.default_applied && !t.initial_confirmed_at) {
+    t.selection='flexible_3d'; t.default_applied=true;
+    event('default_applied',{alternative:'flexible_3d'});
+  }
+  const price=Engine.fees(t.condition,CONFIG);
+  $('deliveryNotice').textContent=`For this task, imagine placing your order today (${dateLabel(0)}).`;
+  if(t.delivery.reception_method==='convenience_pickup')$('deliveryNotice').textContent+=' The delivery window refers to arrival at the pickup point, not your collection time.';
+  const type=t.condition.initial;
+  $('initialMessage').hidden=!['environmental','driver_workload'].includes(type);
+  $('initialMessage').className='intervention-message';
+  $('initialMessage').textContent=CONFIG.messages[type]?.en || '';
+  $('deliveryOptions').innerHTML=`
+  <article class="delivery-card ${t.selection==='express'?'selected':''}"><label class="service-selector"><input type="radio" name="delivery_option" value="express" ${t.selection==='express'?'checked':''}><span class="option-tag">Express delivery</span><h3>Tomorrow · ${dateLabel(1)}</h3><h4>${yen(price.express)}</h4><p>Choose a 2-hour delivery window.</p></label><label class="field-group slot-field"><span>Delivery window</span><select id="expressWindow"><option value="">Select a 2-hour window</option>${CONFIG.expressWindows.map(w=>`<option value="${w.id}" ${t.express_window===w.id?'selected':''}>${w.label}</option>`).join('')}</select></label></article>
+  <article class="delivery-card ${t.selection==='flexible_3d'?'selected':''}"><label class="service-selector"><input type="radio" name="delivery_option" value="flexible_3d" ${t.selection==='flexible_3d'?'checked':''}><span class="option-tag">Flexible delivery</span><h3>Within 3 days</h3><h4>${type==='monetary'?`<del>${yen(CONFIG.baseFees.flexible)}</del> `:''}${yen(price.flexible)}</h4><p>The delivery date and time will be assigned by the operator.</p>${type==='monetary'?`<div class="discount-message">Save an extra ${yen(CONFIG.monetaryDiscount)} with flexible delivery.</div>`:''}</label></article>`;
+  document.querySelectorAll('[name="delivery_option"]').forEach(input=>input.onchange=()=>{
+    t.selection=input.value; event('delivery_option_selected',{alternative:input.value});
+    document.querySelectorAll('.delivery-card').forEach(card=>card.classList.toggle('selected',card.querySelector('input').value===input.value));
+  });
+  $('expressWindow').onchange=e=>{t.express_window=e.target.value;event('express_window_selected',{window_id:e.target.value});};
+  save();
+}
+function showFollowup() {
+  const t=active(); if(!t?.pending_followup) return;
+  const offer=t.condition.followup==='alternative_offer';
+  const fee=offer?Engine.fees(t.condition,CONFIG).flexible_2d:Engine.fees(t.condition,CONFIG).flexible;
+  $('followupQuestion').textContent=offer?'How about delivery within 2 days?':'Are you sure you don’t want to choose flexible delivery?';
+  $('followupSummary').innerHTML=`<div><strong>${offer?'Delivery within 2 days':'Flexible delivery'}</strong><p>${offer?'The delivery date and time will be assigned.':'Within 3 days · Date and time assigned'}</p></div>${fee!==null?`<strong class="offer-price">${yen(fee)}</strong>`:''}`;
+  $('acceptFollowup').textContent=offer?'Accept this option':'Choose flexible delivery';
+  $('acceptFollowup').disabled=offer && fee===null;
+  $('offerNotice').hidden=!(offer && fee===null);
+  $('offerNotice').textContent='This alternative is not available yet. You can keep express delivery.';
+  const updatedOffer=t.followup_shown && t.followup_exposure?.fee!==fee;
+  if(!t.followup_shown || updatedOffer) {
+    if(updatedOffer){t.followup_exposure_history ||= [];t.followup_exposure_history.push({...t.followup_exposure});}
+    t.followup_shown=true;
+    t.followup_exposure={shown_at:iso(),policy:t.condition.followup,initial_choice:t.initial_choice,alternative:offer?'flexible_2d':'flexible_3d',fee,available:fee!==null};
+    event(updatedOffer?'followup_offer_updated':'followup_shown',t.followup_exposure);
+  }
+  lastFocus=document.activeElement;
+  if(!$('followupDialog').open) $('followupDialog').showModal();
+  $('keepExpress').focus(); save();
+}
+function handleFollowup(accept) {
+  try {
+    Engine.respond(active(),accept,Engine.fees(active().condition,CONFIG).flexible_2d);
+    event('followup_responded',{response:active().followup_response,final_choice:active().final_choice});
+    $('followupDialog').close();
+    if(lastFocus?.isConnected) lastFocus.focus();
+    renderReview(); showStep(4);
+  } catch(error) { $('offerNotice').hidden=false; $('offerNotice').textContent=error.message; }
+}
+function renderReview() {
+  const t=active(), d=t.delivery, fee=recordedFee(t);
+  const selected=t.final_choice==='express'?'Express delivery':t.final_choice==='flexible_2d'?'Flexible delivery within 2 days':'Flexible delivery within 3 days';
+  const window=CONFIG.expressWindows.find(w=>w.id===t.initial_express_window);
+  const details=t.final_choice==='express'?`Tomorrow (${dateLabel(1)}) · ${window.label}`:'The operator assigns the delivery date and time.';
+  $('cartSummary').innerHTML=selectedProducts().map(p=>`<div>${p.name} × ${p.quantity} · ${yen(p.price*p.quantity)}</div>`).join('');
+  const methodLabels={face_to_face:'Hand delivery',parcel_box:'Delivery box',doorstep:'Unattended doorstep delivery',convenience_pickup:'Convenience-store pickup'};
+  const housingLabels={detached:'Detached house',apartment:'Apartment / condominium',dormitory_other:'Dormitory / other'};
+  const pairs=[['Housing',housingLabels[d.housing_type]||d.housing_type],['Receiving method',methodLabels[d.reception_method]||'Previously recorded receiving conditions']];
+  $('deliverySummary').innerHTML=pairs.map(([label,value])=>`<dt>${label}</dt><dd>${SAFE(value)}</dd>`).join('');
+  $('optionSummary').innerHTML=`<div class="summary-option"><h3>${selected}</h3><p>${details}</p><strong>${yen(fee)}</strong></div>`;
+  $('reviewTotal').innerHTML=`<span>Product subtotal</span><b>${yen(subtotal())}</b><span>Delivery</span><b>${yen(fee)}</b><strong>Total</strong><strong>${yen(subtotal()+fee)}</strong>`;
+}
+function recordedFee(t) {
+  return t.final_choice==='flexible_2d' ? t.followup_exposure.fee : t.exposures.find(o=>o.id===t.final_choice).fee;
+}
+function showCheckpoint() {
+  $('completeTitle').textContent=`Task ${study.tasks.length} of 12 completed`;
+  $('completeMessage').textContent=study.tasks.length<12?'Your choice is saved. You may close this window. Open the same website in the same browser to start the next task, or continue below.':'All choices are saved. Complete the final questionnaire to finish the study.';
+  $('nextTask').hidden=study.tasks.length>=12;
+  $('openSurvey').hidden=study.tasks.length<12;
+  showStep(6); updateTransmissionStatus();
+}
+function startNextTask() {
+  if(active()) return;
+  if(study.tasks.length>=12) {showSurvey();return;}
+  study.active=Engine.newTask(study); save();
+  study.active.language=study.language||'en';save();
+  renderProducts(); restoreForm($('deliveryForm'),study.profile); refreshMap(); showStep(1);
+}
+function showSurvey() {restoreForm($('surveyForm'),study.survey); showStep(5);}
+function showFinished() {
+  $('completeTitle').textContent='Thank you for taking part';
+  $('completeMessage').textContent='All 12 delivery choices and your final questionnaire have been saved.';
+  $('nextTask').hidden=true; $('openSurvey').hidden=true;
+  showStep(6);updateTransmissionStatus();
+}
+function remoteConfig() {
+  const c=window.NUDGE_STUDY_CONFIG||{};
+  const url=c.supabaseUrl||(c.supabaseProjectRef?`https://${c.supabaseProjectRef}.supabase.co`:'');
+  return {url,key:c.supabasePublishableKey};
+}
+function submissionForTask(t) {
+  const finalPrice=recordedFee(t);
+  return {participant_id:study.participant_id,session_id:`${study.session_id}:task:${t.task_number}`,survey_version:t.survey_version||VERSION,
+    assigned_condition:t.condition.id,selected_option_id:t.final_choice,cart_items:t.cart,
+    delivery_information:{...t.delivery,task_number:t.task_number,order_date:t.order_date,language:t.language||'en',language_history:t.language_history||[]},
+    option_exposures:[...t.exposures,...(t.followup_exposure?[{...t.followup_exposure,stage:'followup'}]:[])],
+    selected_option:{id:t.final_choice,fee:finalPrice,initial_choice:t.initial_choice,initial_express_window:t.initial_express_window,initial_confirmed_at:t.initial_confirmed_at,followup_policy:t.condition.followup,followup_shown:t.followup_shown,followup_response:t.followup_response,final_confirmed_at:t.final_confirmed_at},
+    survey_responses:{record_type:'choice_task',task_number:t.task_number},event_log:t.events,
+    client_started_at:t.started_at,client_submitted_at:t.final_confirmed_at};
+}
+function submissionForSurvey() {
+  return {participant_id:study.participant_id,session_id:`${study.session_id}:survey`,survey_version:study.final_survey_version||VERSION,assigned_condition:'within_participant_12',
+    delivery_information:study.profile,option_exposures:[],selected_option:{},survey_responses:{...study.survey,record_type:'final_survey',traits_measured_at:'post_tasks',completed_tasks:study.tasks.length,condition_sequence:study.sequence},event_log:[],client_started_at:study.started_at,client_submitted_at:study.completed_at};
+}
+function updateTransmissionStatus() {
+  const local=['localhost','127.0.0.1','::1','[::1]'].includes(location.hostname);
+  const c=remoteConfig();
+  if(local || !c.url || !c.key) { $('submissionStatus').textContent='Saved in this browser. You can download your study data below.'; $('retryUpload').hidden=true; return; }
+  const records=study.tasks.length+(study.completed_at?1:0);
+  const sent=Object.values(study.transmission).filter(x=>x.status==='sent').length;
+  $('submissionStatus').textContent=sent===records?'Saved in this browser and sent to the study database.':`Saved in this browser. ${sent} of ${records} records sent online. You can retry or download a backup.`;
+  $('retryUpload').hidden=sent===records;
+}
+async function flushSubmissions() {
+  if(sendInProgress) return;
+  const c=remoteConfig();
+  if(['localhost','127.0.0.1','::1','[::1]'].includes(location.hostname)||!c.url||!c.key) {updateTransmissionStatus();return;}
+  sendInProgress=true;
+  const records=study.tasks.map(submissionForTask); if(study.completed_at)records.push(submissionForSurvey());
+  try {for(const record of records) {
+    if(study.transmission[record.session_id]?.status==='sent') continue;
+    try {
+      const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),12000);
+      let response;
+      try {response=await fetch(`${c.url.replace(/\/$/,'')}/rest/v1/study_submissions`,{method:'POST',signal:controller.signal,headers:{apikey:c.key,'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(record)});} finally {clearTimeout(timeout);}
+      // Immutable per-task IDs make duplicate retries idempotent.
+      if(!response.ok) {
+        const detail=await response.json().catch(()=>({}));
+        if(response.status!==409 || detail.code!=='23505')throw Error(`HTTP ${response.status}`);
+      }
+      study.transmission[record.session_id]={status:'sent',at:iso()};
+    } catch(error) {study.transmission[record.session_id]={status:'pending',at:iso(),error:error.message};}
+    save();updateTransmissionStatus();
+  }} finally {sendInProgress=false;updateTransmissionStatus();}
+}
+function choiceRows() {
+  return study.tasks.flatMap(t=>{
+    const options=[...t.exposures];
+    if(t.followup_exposure?.alternative==='flexible_2d') options.push({id:'flexible_2d',fee:t.followup_exposure.fee});
+    return options.map(o=>({participant_id:study.participant_id,task:t.task_number,alternative:o.id,fee:o.fee,
+      initial_available:o.id==='flexible_2d'?0:1,followup_available:o.id==='flexible_2d'?(t.followup_exposure.available?1:0):null,
+      initial_choice:o.id===t.initial_choice?1:0,final_choice:o.id===t.final_choice?1:0,
+      initial_intervention:t.condition.initial,followup_policy:t.condition.followup,followup_shown:t.followup_shown?1:0,
+      followup_response:t.followup_response,selected_window:t.initial_express_window,initial_confirmed_at:t.initial_confirmed_at,final_confirmed_at:t.final_confirmed_at,
+      ...t.delivery,...Object.fromEntries(Object.entries(study.survey||{}).map(([key,value])=>[`post_${key}`,value])),language:t.language||'en',survey_version:t.survey_version||VERSION}));
+  });
+}
+function download(filename,content,type) {
+  const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+$('cartContinue').onclick=()=>{if(!selectedProducts().length){$('cartError').textContent='Add at least one product to continue.';return;}restoreForm($('deliveryForm'),active().delivery||study.profile);refreshMap();showStep(2);};
+$('deliveryForm').addEventListener('change',e=>{
+  if(!active()||active().initial_confirmed_at)return;
+  active().delivery=Object.fromEntries(new FormData($('deliveryForm')));resetUnconfirmedChoice();
+  event('receiving_condition_changed',{field:e.target.name,value:e.target.value});if(e.target.name==='destination_id')refreshMap();
+});
+$('deliveryForm').onsubmit=e=>{
+  e.preventDefault();if(!e.currentTarget.reportValidity())return;
+  active().delivery=Object.fromEntries(new FormData(e.currentTarget));
+  active().delivery.destination_label=$('destinationSelect').selectedOptions[0].textContent;
+  event('receiving_conditions_confirmed',{conditions:active().delivery});renderOptions();showStep(3);
 };
-optionContinue.onclick=()=>{if(!state.selected_option?.feasible){optionError.textContent='配送日時を選んでください。';return}renderReview();showStep(4)};
-confirmOrder.onclick=()=>{
-  if(!state.selected_option?.feasible)return;
-  state.order_confirmed_at ||= new Date().toISOString();
-  log('mock_order_confirmed',{slot_id:state.selected_option.id,choice_model:'static-v1',metric_source:'research_placeholder'});
-  save();renderSurvey();showStep(5);
+$('optionContinue').onclick=()=>{
+  try {
+    Engine.recordInitial(active(),active().selection,active().express_window);
+    event('initial_choice_confirmed',{choice:active().initial_choice,window_id:active().initial_express_window});
+    // Prevent edits behind the modal after the first committed decision.
+    if(active().pending_followup)showFollowup();else {renderReview();showStep(4);}
+  } catch(error) {$('optionError').textContent=error.message;}
 };
-document.querySelectorAll("[data-back]").forEach(b=>b.onclick=()=>{if(state.order_confirmed_at){alert('確定済みの予約は変更できません。次の模擬注文として進めてください。');return}showStep(+b.dataset.back)});surveyBack.onclick=()=>showStep(4);
-surveyForm.onsubmit=async e=>{e.preventDefault();if(!e.currentTarget.checkValidity()){e.currentTarget.reportValidity();surveyError.textContent="必須項目に回答してください。";return}state.survey=formData(e.currentTarget);state.submitted_at=new Date().toISOString();save();completeParticipantId.textContent=participantId;showStep(6);await submitRemote()};
-function download(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();URL.revokeObjectURL(a.href)}
-nextOrder.onclick=()=>{const q=new URLSearchParams(location.search);q.set('pid',`JP${Date.now()}`);location.href=location.pathname+'?'+q};
-downloadJson.onclick=()=>download(`${participantId}_jp-study.json`,JSON.stringify(state,null,2),"application/json");downloadCsv.onclick=()=>{const o=state.survey||{},k=Object.keys(o),esc=x=>`"${String(x??"").replaceAll('"','""')}"`;download(`${participantId}_jp-survey.csv`,`${k.map(esc)}\n${k.map(x=>esc(o[x]))}\n`,"text/csv;charset=utf-8")};restartStudy.onclick=()=>{if(confirm("テストデータを削除しますか？")){localStorage.removeItem(STORAGE_KEY);location.href=location.pathname}};
-const resumeStep=state.current_step;
-renderProducts();updateParcel();showStep(Math.min(resumeStep,2));
-ready=fetch('data/taito-network.json').then(r=>{if(!r.ok)throw Error('配送地点を読み込めませんでした。');return r.json()}).then(async data=>{
-  routingData=data;
-  const destinations=data.points.filter(p=>p.id!=='depot'&&p.kind!=='background');
-  destinationSelect.innerHTML='<option value="">配送地点を選択してください</option>'+destinations.map(p=>`<option value="${p.id}">${safe(p.name)}</option>`).join('');
-  if(state.delivery){['destinationId','buildingType','elevator','receptionMethod','availability'].forEach(k=>{const el=deliveryForm.elements.namedItem(k);if(el&&state.delivery[k])el.value=state.delivery[k]})}
-  refreshDestinationMap();calculateDelivery.disabled=false;
-  if(resumeStep>=3&&state.delivery)await renderOptions();if(resumeStep>=4&&state.selected_option)renderReview();if(resumeStep>=5)renderSurvey();
-  if(state.survey)Object.entries(state.survey).forEach(([k,v])=>surveyForm.querySelectorAll(`[name="${k}"]`).forEach(el=>{if(el.type==='radio')el.checked=el.value===v;else el.value=v}));
-  if(state.submitted_at){completeParticipantId.textContent=participantId;submissionStatus.textContent='保存済みの回答です。JSON・CSVをダウンロードできます。'}
-  showStep(state.submitted_at?6:Math.min(resumeStep||1,5));return data;
-}).catch(error=>{deliveryError.textContent=error.message;calculateDelivery.disabled=true;showStep(2);throw error});
-ready.catch(()=>{});
-document.addEventListener('visibilitychange',()=>log(document.hidden?'tab_hidden':'tab_visible'));
+$('keepExpress').onclick=()=>handleFollowup(false);
+$('acceptFollowup').onclick=()=>handleFollowup(true);
+$('followupDialog').addEventListener('cancel',e=>e.preventDefault());
+$('followupDialog').addEventListener('keydown',e=>{
+  if(e.key!=='Tab')return;
+  const buttons=[...$('followupDialog').querySelectorAll('button:not(:disabled),select:not(:disabled)')];
+  if(e.shiftKey&&document.activeElement===buttons[0]){e.preventDefault();buttons.at(-1).focus();}
+  else if(!e.shiftKey&&document.activeElement===buttons.at(-1)){e.preventDefault();buttons[0].focus();}
+});
+$('confirmOrder').onclick=()=>{
+  if(!storageAvailable){$('optionError').textContent='Please enable website storage before continuing.';return;}
+  event('final_choice_confirmed',{choice:active()?.final_choice});
+  try {if(Engine.completeTask(study)){save();showCheckpoint();void flushSubmissions();}}catch(error){$('optionError').textContent=error.message;}
+};
+document.querySelectorAll('[data-back]').forEach(button=>button.onclick=()=>{
+  if(active()?.initial_confirmed_at)return;showStep(+button.dataset.back);
+});
+$('nextTask').onclick=startNextTask;
+$('openSurvey').onclick=showSurvey;
+$('surveyForm').addEventListener('change',()=>{study.survey=Object.fromEntries(new FormData($('surveyForm')));save();});
+$('surveyForm').onsubmit=e=>{
+  e.preventDefault();if(study.tasks.length!==12||!e.currentTarget.reportValidity())return;
+  study.survey=Object.fromEntries(new FormData(e.currentTarget));study.completed_at=iso();save();showFinished();void flushSubmissions();
+};
+$('downloadJson').onclick=()=>download(`delivery-study-${study.participant_id}.json`,JSON.stringify(study,null,2),'application/json');
+$('downloadCsv').onclick=()=>{
+  const rows=choiceRows();if(!rows.length)return;
+  const columns=[...new Set(rows.flatMap(Object.keys))];
+  const cell=value=>`"${String(value??'').replaceAll('"','""')}"`;
+  download(`delivery-choices-${study.participant_id}.csv`,'\uFEFF'+[columns.map(cell).join(','),...rows.map(row=>columns.map(key=>cell(row[key])).join(','))].join('\r\n'),'text/csv;charset=utf-8');
+};
+$('retryUpload').onclick=()=>void flushSubmissions();
+window.addEventListener('online',()=>void flushSubmissions());
+window.addEventListener('study-language-changed',e=>{
+  study.language=e.detail.language;
+  if(active()){
+    active().language=study.language;
+    active().language_history ||= [];
+    active().language_history.push({language:study.language,at:iso(),step:active().current_step});
+    event('language_selected',{language:study.language});
+  }else save();
+});
+window.addEventListener('storage',e=>{
+  if(e.key!==STORAGE_KEY || e.newValue===JSON.stringify(study))return;
+  // A queued event from a document being reloaded may already be obsolete.
+  // Only lock this tab when the event still represents the current stored record.
+  if(e.newValue!==localStorage.getItem(STORAGE_KEY))return;
+  staleTab=true;
+  // Avoid concurrent tabs overwriting a newer task or creating reload loops.
+  $('storageWarning').hidden=false;
+  $('storageWarning').innerHTML='This study was updated in another tab. Continue in one tab only. <button id="reloadStudy" class="button secondary">Reload this tab</button>';
+  document.querySelectorAll('form input,form select,form button,.step button').forEach(el=>el.disabled=true);
+  $('reloadStudy').onclick=()=>location.reload();
+});
+document.addEventListener('visibilitychange',()=>{event(document.hidden?'tab_hidden':'tab_visible');});
 
+renderProducts();
+restoreForm($('deliveryForm'),active()?.delivery||study.profile);
+if(study.completed_at)showFinished();
+else if(!active())showSurvey();
+else {
+  const page=active().current_step>=3 && !active().initial_confirmed_at && !active().delivery?.reception_method ? 2 : active().current_step;
+  if(page>=3&&active().delivery)renderOptions();
+  if(page===4&&active().final_choice)renderReview();
+  showStep(page);
+  if(active().pending_followup)showFollowup();
+}
+void flushSubmissions();
+fetch('data/taito-network.json').then(r=>{if(!r.ok)throw Error('Map unavailable');return r.json();}).then(data=>{
+  network=data;
+  const current=$('destinationSelect').value;
+  $('destinationSelect').insertAdjacentHTML('beforeend',data.points.filter(p=>p.id!=='depot'&&p.kind!=='background').map(p=>`<option value="${SAFE(p.id)}">${SAFE(p.name)} (hypothetical)</option>`).join(''));
+  const selected=active()?.delivery?.destination_id||study.profile.destination_id||current;
+  $('destinationSelect').value=selected;refreshMap();
+}).catch(()=>{$('destinationMap').innerHTML='<p class="availability-hint">The map could not be loaded. You can continue using the simulated location in the list.</p>';});
