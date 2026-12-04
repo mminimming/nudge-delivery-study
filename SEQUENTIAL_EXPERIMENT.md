@@ -89,3 +89,9 @@ Unconfirmed selections anchor their order date to the current Asia/Tokyo calenda
 The follow-up uses a real browser window (`followup.html`), with native OS controls. Closing it leaves the choice pending and its response null; minimizing/maximizing is handled by the OS. A blocked popup or resumed pending choice has a keyboard-accessible dialog fallback and a reopen button. Both language selectors stay synchronized.
 
 The independent 24/48-order routing experiment moved to https://github.com/mminimming/delivery-routing-pilot-24-48 and is excluded from the website build. This update does not alter the current 12-condition sequence or pricing.
+
+### Single-surface popup correction — 2026-12-04
+
+When the native follow-up window opens successfully, the in-page dialog closes and the checkout is inert until the response. A small focus-window notice replaces the duplicated question. If the native window is closed without a response, the in-page fallback is restored with the same pending choice. Blocked popups also retain that fallback. The native window is positioned relative to the center of the opener.
+
+The 2-day offer now explicitly compares the original Flexible service (within 3 days, struck through) with delivery within 2 days. It does not imply that this alternative is faster than Express. The comparison metadata is stored in the follow-up exposure.

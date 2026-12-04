@@ -13,8 +13,11 @@
     if(!current){$('status').hidden=false;$('status').textContent=local.closed;$('keep').disabled=true;$('accept').disabled=true;$('language').disabled=true;return;}
     const t=value=>language==='ja'?controller.translate(value):value;
     $('language').value=language;
-    $('question').textContent=t(current.offer?'How about delivery within 2 days?':'Are you sure you don’t want to choose flexible delivery?');
-    $('service').textContent=t(current.offer?'Delivery within 2 days':'Flexible delivery');
+    $('question').textContent=t(current.offer?'How about delivery within 2 days instead?':'Are you sure you don’t want to choose flexible delivery?');
+    $('service').textContent=t('Flexible delivery');
+    $('deliveryComparison').hidden=!current.offer;
+    $('originalDays').textContent=t('Within 3 days');
+    $('offeredDays').textContent=t('Within 2 days');
     $('description').textContent=t(current.offer?'The delivery date and time will be assigned.':'Within 3 days · Date and time assigned');
     $('fee').textContent=current.fee===null?'':`¥${current.fee.toLocaleString('en-US')}`;
     $('keep').textContent=t('Keep express delivery');$('accept').textContent=t(current.offer?'Accept this option':'Choose flexible delivery');

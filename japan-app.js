@@ -3,7 +3,7 @@
 const Engine = window.DeliveryExperiment;
 const CONFIG = window.DELIVERY_EXPERIMENT_CONFIG;
 const VERSION = CONFIG.version;
-const UI_REVISION = '2026-12-04-native-window';
+const UI_REVISION = '2026-12-04-single-popup-shorter-offer';
 const STORAGE_KEY = 'delivery-study:sequential12:v1';
 const SAFE = window.TaitoUI.escape;
 const $ = id => document.getElementById(id);
@@ -102,7 +102,7 @@ ${selectField('household_size','Household size',[['1','1 person'],['2','2 people
 <section id="step6" class="step complete-panel"><div class="complete-icon">✓</div><p class="eyebrow">PROGRESS SAVED</p><h1 id="completeTitle"></h1><p id="completeMessage"></p><p id="submissionStatus" class="submission-status" aria-live="polite"></p><div class="complete-actions"><button id="nextTask" class="button primary">Continue shopping</button><button id="openSurvey" class="button primary" hidden>Continue to the questionnaire</button><button id="downloadJson" class="button secondary">Download JSON</button><button id="downloadCsv" class="button secondary">Download choice data (CSV)</button><button id="retryUpload" class="button secondary" hidden>Retry saving online</button></div></section>
 <aside id="researchPanel" class="model-note" hidden></aside>
 </main><footer><span>Daily Essentials</span></footer>
-<dialog id="followupDialog" aria-labelledby="followupQuestion"><div class="window-bar"><button id="reopenFollowup" class="button secondary" type="button">Open in a separate window</button><span id="popupStatus" role="status"></span></div><div class="modal-content"><h2 id="followupQuestion"></h2><div id="followupSummary" class="offer-summary"></div><p id="offerNotice" class="availability-hint" hidden></p><div class="modal-actions"><button id="keepExpress" class="button secondary">Keep express delivery</button><button id="acceptFollowup" class="button primary"></button></div></div></dialog>`;
+<dialog id="followupDialog" aria-labelledby="followupQuestion"><div class="window-bar"><button id="reopenFollowup" class="button secondary" type="button">Open in a separate window</button><span id="popupStatus" role="status"></span></div><div class="modal-content"><h2 id="followupQuestion"></h2><div id="followupSummary" class="offer-summary"></div><p id="offerNotice" class="availability-hint" hidden></p><div class="modal-actions"><button id="keepExpress" class="button secondary">Keep express delivery</button><button id="acceptFollowup" class="button primary"></button></div></div></dialog><aside id="nativePopupNotice" class="popup-window-notice" hidden role="status"><span>Continue in the delivery window.</span><button id="focusFollowup" class="button secondary" type="button">Show delivery window</button></aside>`;
 
 function showStep(n) {
   if (active() && n <= 4) active().current_step = n;
@@ -228,17 +228,17 @@ function showFollowup(openWindow = false) {
   const t=active(); if(!t?.pending_followup) return;
   const offer=t.condition.followup==='alternative_offer';
   const fee=offer?Engine.fees(t.condition,CONFIG).flexible_2d:Engine.fees(t.condition,CONFIG).flexible;
-  $('followupQuestion').textContent=offer?'How about delivery within 2 days?':'Are you sure you don’t want to choose flexible delivery?';
-  $('followupSummary').innerHTML=`<div><strong>${offer?'Delivery within 2 days':'Flexible delivery'}</strong><p>${offer?'The delivery date and time will be assigned.':'Within 3 days · Date and time assigned'}</p></div>${fee!==null?`<strong class="offer-price">${yen(fee)}</strong>`:''}`;
+  $('followupQuestion').textContent=offer?'How about delivery within 2 days instead?':'Are you sure you don’t want to choose flexible delivery?';
+  $('followupSummary').innerHTML=`<div>${offer?'<span class="offer-reference">Flexible delivery</span><div class="offer-days"><del>Within 3 days</del><span aria-hidden="true">→</span><strong>Within 2 days</strong></div>':'<strong>Flexible delivery</strong>'}<p>${offer?'The delivery date and time will be assigned.':'Within 3 days · Date and time assigned'}</p></div>${fee!==null?`<strong class="offer-price">${yen(fee)}</strong>`:''}`;
   $('acceptFollowup').textContent=offer?'Accept this option':'Choose flexible delivery';
   $('acceptFollowup').disabled=offer && fee===null;
   $('offerNotice').hidden=!(offer && fee===null);
   $('offerNotice').textContent='This alternative is not available yet. You can keep express delivery.';
-  const updatedOffer=t.followup_shown && t.followup_exposure?.fee!==fee;
+  const updatedOffer=t.followup_shown && (t.followup_exposure?.fee!==fee || (offer && !t.followup_exposure?.comparison));
   if(!t.followup_shown || updatedOffer) {
     if(updatedOffer){t.followup_exposure_history ||= [];t.followup_exposure_history.push({...t.followup_exposure});}
     t.followup_shown=true;
-    t.followup_exposure={shown_at:iso(),policy:t.condition.followup,initial_choice:t.initial_choice,alternative:offer?'flexible_2d':'flexible_3d',fee,available:fee!==null};
+    t.followup_exposure={shown_at:iso(),policy:t.condition.followup,initial_choice:t.initial_choice,alternative:offer?'flexible_2d':'flexible_3d',fee,available:fee!==null,comparison:offer?{reference_service:'flexible_3d',original_lead_days_max:3,offered_lead_days_max:2,presentation:'strikethrough'}:null};
     event(updatedOffer?'followup_offer_updated':'followup_shown',t.followup_exposure);
   }
   lastFocus=document.activeElement;
@@ -248,25 +248,39 @@ function showFollowup(openWindow = false) {
 }
 let followupWindow=null;
 let popupWatcher=null;
+function setNativeWindowOpen(open){
+  // Only one decision surface is visible: native window OR fallback dialog.
+  document.querySelectorAll('header.site-header,main.page-shell,footer').forEach(el=>el.inert=open);
+  $('nativePopupNotice').hidden=!open;
+  if(open && $('followupDialog').open)$('followupDialog').close();
+}
 function closeFollowupWindow(){
   if(popupWatcher){clearInterval(popupWatcher);popupWatcher=null;}
   if(followupWindow && !followupWindow.closed)followupWindow.close();
   followupWindow=null;
+  setNativeWindowOpen(false);
 }
 function openFollowupWindow(){
   if(!active()?.pending_followup)return;
   if(followupWindow && !followupWindow.closed){followupWindow.focus();return;}
-  followupWindow=window.open('followup.html','deliveryFollowup','popup=yes,width=720,height=460,resizable=yes,scrollbars=yes');
+  const width=720,height=460;
+  const left=Math.round(window.screenX+(window.outerWidth-width)/2);
+  const top=Math.round(window.screenY+(window.outerHeight-height)/2);
+  followupWindow=window.open('followup.html','deliveryFollowup',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`);
   if(!followupWindow){
     $('popupStatus').textContent='Allow pop-ups to open a separate window, or choose below.';
     event('followup_window_blocked');return;
   }
+  setNativeWindowOpen(true);
+  followupWindow.focus();
   $('popupStatus').textContent='The delivery offer is open in a separate window.';
   event('followup_window_opened');
   popupWatcher=setInterval(()=>{
     if(followupWindow?.closed){
       clearInterval(popupWatcher);popupWatcher=null;followupWindow=null;
+      setNativeWindowOpen(false);
       if(active()?.pending_followup){
+        if(!$('followupDialog').open)$('followupDialog').showModal();
         $('popupStatus').textContent='Reopen the delivery offer or choose below.';
         event('followup_window_closed_without_response');
         $('reopenFollowup').focus();
@@ -285,6 +299,7 @@ window.DeliveryFollowup={
   respond(accept){if(staleTab || !active()?.pending_followup)return;handleFollowup(Boolean(accept));},
 };
 $('reopenFollowup').onclick=openFollowupWindow;
+$('focusFollowup').onclick=openFollowupWindow;
 window.addEventListener('pagehide',closeFollowupWindow);
 function handleFollowup(accept) {
   try {

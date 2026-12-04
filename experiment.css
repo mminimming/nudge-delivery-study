@@ -7,3 +7,7 @@
 .window-bar{height:auto;min-height:52px;flex-wrap:wrap;padding:10px 16px;color:#fff}
 .window-bar #reopenFollowup{padding:7px 12px;min-height:32px;font-size:12px;background:#fff;color:#252630}
 #popupStatus{font-size:11px;line-height:1.4;max-width:250px}
+
+.popup-window-notice{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:100;display:flex;align-items:center;gap:16px;width:max-content;max-width:calc(100vw - 32px);padding:14px 18px;background:#fff;border:1px solid #dedee7;border-radius:10px;box-shadow:0 5px 24px #17121d22;font-size:14px}.popup-window-notice .button{padding:8px 14px;white-space:nowrap}@media(max-width:600px){.popup-window-notice{flex-direction:column;gap:10px;text-align:center}}
+
+.offer-reference{display:block;font-size:13px;color:#6c687c;margin-bottom:10px}.offer-days{display:flex;align-items:baseline;flex-wrap:wrap;gap:12px;margin-top:10px}.offer-days del{color:#8b8698;text-decoration-thickness:2px;font-size:15px}.offer-days>span{color:#8b8698}.offer-days strong,.offer-summary .offer-days strong{color:#5846ab;font-size:22px;font-weight:700}.offer-days~p{margin-top:12px}

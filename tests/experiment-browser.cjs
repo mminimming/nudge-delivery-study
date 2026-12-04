@@ -13,7 +13,7 @@ const errors=[];
 let pendingResumeTested=false;
 async function launch(){
  context=await chromium.launchPersistentContext(profile,{headless:true,executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',viewport:{width:1440,height:1050},acceptDownloads:true});
- page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(base);await page.locator('#taskTitle').waitFor();await page.locator('#languageSelect').waitFor();await page.selectOption('#languageSelect','en');
+ page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(base);await page.locator('#taskTitle').waitFor();await page.locator('#languageSelect').waitFor();await page.selectOption(await page.locator('#followupDialog[open]').count()?'#popupLanguageSelect':'#languageSelect','en');
 }
 async function saved(){return page.evaluate(()=>JSON.parse(localStorage.getItem('delivery-study:sequential12:v1')));}
 (async()=>{
@@ -43,25 +43,36 @@ async function saved(){return page.evaluate(()=>JSON.parse(localStorage.getItem(
    if(!bypass){await page.locator('[name="delivery_option"][value="express"]').check();await page.selectOption('#expressWindow','slot_10');}
    // Configured 2-day offers must be usable without a test-only price override.
    const isOffer=!bypass&&condition.followup==='alternative_offer';
+   const expectsFollowup=!bypass&&condition.followup!=='none';
+   const popupPromise=expectsFollowup?page.waitForEvent('popup'):null;
    await page.locator('#optionContinue').click();
-   if(!bypass&&condition.followup!=='none'){
-    await page.locator('#followupDialog[open]').waitFor();
-    if(isOffer){assert.equal(await page.locator('#acceptFollowup').isEnabled(),true);assert.equal((await saved()).active.followup_exposure.fee,condition.initial==='monetary'?300:400);}
+   if(expectsFollowup){
+    let decision=await popupPromise;decision.on('pageerror',e=>errors.push(e.message));
+    await decision.locator('#question').waitFor();
+    assert.equal(await page.locator('#followupDialog').isVisible(),false,'Native and in-page questions must not be visible together');
+    assert.equal(await page.locator('#nativePopupNotice').isVisible(),true);
+    let acceptButton='#accept',keepButton='#keep',question='#question',language='#language';
+    if(isOffer){assert.equal(await decision.locator(acceptButton).isEnabled(),true);assert.equal((await saved()).active.followup_exposure.fee,condition.initial==='monetary'?300:400);}
     if(!pendingResumeTested){
-      pendingResumeTested=true;const before=await saved();await context.close();await launch();
-      const after=await saved();assert.equal(after.participant_id,participant);assert.equal(after.active.initial_confirmed_at,before.active.initial_confirmed_at);await page.locator('#followupDialog[open]').waitFor();
+      // Native close does not create a choice; the in-page fallback returns.
+      const beforeClose=await saved();await decision.close();await page.locator('#followupDialog[open]').waitFor();
+      assert.equal((await saved()).active.followup_response,null);
+      assert.equal((await saved()).active.initial_confirmed_at,beforeClose.active.initial_confirmed_at);
+      pendingResumeTested=true;await context.close();await launch();
+      const after=await saved();assert.equal(after.participant_id,participant);assert.equal(after.active.initial_confirmed_at,beforeClose.active.initial_confirmed_at);await page.locator('#followupDialog[open]').waitFor();
+      decision=page;acceptButton='#acceptFollowup';keepButton='#keepExpress';question='#followupQuestion';language='#popupLanguageSelect';
     }
     if(isOffer){
-      const beforeLanguageChange=await saved();await page.selectOption('#languageSelect','ja');
-      assert.match(await page.locator('#followupQuestion').innerText(),/2日以内/);assert.match(await page.locator('#acceptFollowup').innerText(),/この配送方法/);
-      assert.equal((await saved()).active.initial_choice,beforeLanguageChange.active.initial_choice);await page.selectOption('#languageSelect','en');
-      await page.screenshot({path:path.join(output,'alternative-popup.png')});
-      await page.locator('#acceptFollowup').click();
+      const beforeLanguageChange=await saved();await decision.selectOption(language,'ja');
+      assert.match(await decision.locator(question).innerText(),/2日以内/);assert.match(await decision.locator(acceptButton).innerText(),/この配送方法/);
+      assert.equal((await saved()).active.initial_choice,beforeLanguageChange.active.initial_choice);await decision.selectOption(language,'en');
+      await decision.screenshot({path:path.join(output,'alternative-popup.png')});
+      await decision.locator(acceptButton).click();
       assert.equal((await saved()).active.final_choice,'flexible_2d');
       assert.match(await page.locator('#optionSummary').innerText(),condition.initial==='monetary'?/¥300/:/¥400/);
     }else{
-      await page.screenshot({path:path.join(output,'reconfirmation-popup.png')});
-      await page.locator(task%2?'#acceptFollowup':'#keepExpress').click();
+      await decision.screenshot({path:path.join(output,'reconfirmation-popup.png')});
+      await decision.locator(task%2?acceptButton:keepButton).click();
     }
    }else assert.equal(await page.locator('#followupDialog').isVisible(),false);
    await page.locator('#step4.active').waitFor();

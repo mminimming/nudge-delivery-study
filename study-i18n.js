@@ -90,6 +90,10 @@
     ['The delivery window refers to arrival at the pickup point, not your collection time.','配送時間帯はコンビニへの到着時間を示し、ご自身が受け取りに行く時間ではありません。']
   ];
   pairs.push(
+    ['How about delivery within 2 days instead?','それなら、2日以内のお届けはいかがですか？'],
+    ['Within 2 days','2日以内にお届け'],
+    ['Continue in the delivery window.','配送方法のウィンドウで選択してください。'],
+    ['Show delivery window','配送方法のウィンドウを表示'],
     ['Choose your delivery location and receiving method.','お届け先と受取方法を選択してください。'],
     ['Delivery location','お届け先'],['Taito, Tokyo','東京都台東区'],
     ['Select a point on the map or use the list.','地図上の地点、または一覧から選択してください。'],
