@@ -79,3 +79,13 @@ node Nudge_Website/scripts/build-public.cjs
 ```
 
 `tests/experiment-browser.cjs` uses an isolated Chrome profile and a local server. It covers all 12 shuffled combinations, restarting the browser between tasks, profile prefill, default vs committed choice, both follow-up branches, the configured 2-day offer pricing, final questionnaire, and CSV export. It exercises the actual configured 2-day offer without a test-only fee override. `tests/bilingual-browser.cjs` also checks migration of a previously blocked popup, four exclusive receiving methods, translation, and mobile layout.
+
+## Checkout presentation update — 2026-12-04
+
+English remains the default display language; Japanese remains selectable. Participant-facing branding and instructions use neutral shopping language. Research/prototype/simulated-order banners and redundant personal-address explanations were removed. Research protocol documentation remains here for researchers.
+
+Unconfirmed selections anchor their order date to the current Asia/Tokyo calendar day, rather than the original browser-session start. The date refreshes on entering delivery choices, page focus/visibility, and a periodic check. At the date boundary, a fresh review is requested before the initial choice can be committed. Confirmed/pending-follow-up records retain their original displayed dates.
+
+The follow-up uses a real browser window (`followup.html`), with native OS controls. Closing it leaves the choice pending and its response null; minimizing/maximizing is handled by the OS. A blocked popup or resumed pending choice has a keyboard-accessible dialog fallback and a reopen button. Both language selectors stay synchronized.
+
+The independent 24/48-order routing experiment moved to https://github.com/mminimming/delivery-routing-pilot-24-48 and is excluded from the website build. This update does not alter the current 12-condition sequence or pricing.

@@ -3,6 +3,7 @@
 const Engine = window.DeliveryExperiment;
 const CONFIG = window.DELIVERY_EXPERIMENT_CONFIG;
 const VERSION = CONFIG.version;
+const UI_REVISION = '2026-12-04-native-window';
 const STORAGE_KEY = 'delivery-study:sequential12:v1';
 const SAFE = window.TaitoUI.escape;
 const $ = id => document.getElementById(id);
@@ -33,6 +34,8 @@ const save = () => {
 };
 // On a NEW visit, advance only if the previous task was fully completed.
 if (!study.active && study.tasks.length < 12) study.active = Engine.newTask(study);
+study.ui_revision=UI_REVISION;
+if(study.active)study.active.ui_revision=UI_REVISION;
 save();
 const active = () => study.active;
 const event = (name, data = {}) => {
@@ -64,16 +67,16 @@ let lastFocus = null;
 let sendInProgress = false;
 
 document.body.innerHTML = `
-<header class="site-header"><a class="brand" href="#" aria-label="Delivery Study"><span class="brand-mark">D</span><span>Delivery Study</span></a><div class="secure-label">Simulated shopping · No payment or actual delivery</div></header>
+<header class="site-header"><a class="brand" href="#" aria-label="Daily Essentials"><span class="brand-mark">D</span><span>Daily Essentials</span></a></header>
 <main class="page-shell">
 <div id="storageWarning" class="storage-warning" role="alert" hidden>Your progress cannot be saved in this browser. Please enable website storage before continuing.</div>
-<section class="task-banner" aria-live="polite"><div><span class="eyebrow">DELIVERY CHOICE STUDY</span><strong id="taskTitle"></strong></div><span id="completedCount"></span></section>
+<section class="task-banner" aria-live="polite"><div><span class="eyebrow">CHECKOUT</span><strong id="taskTitle"></strong></div><span id="completedCount"></span></section>
 <section class="progress-panel"><div class="progress-meta"><span id="progressLabel"></span><span id="progressCount"></span></div><div class="progress-track"><div id="progressBar" class="progress-bar"></div></div><ol class="progress-steps">${['Products','Receiving conditions','Delivery options','Review'].map((label,i)=>`<li data-progress-step="${i+1}">${label}</li>`).join('')}</ol></section>
 <section id="step1" class="step"><div class="section-heading"><p class="eyebrow">ONLINE STORE</p><h1>Choose your products</h1><p>Add household essentials to your cart, then continue to delivery details.</p></div><div class="shop-layout"><div id="productGrid" class="product-grid"></div><aside class="cart-panel"><h2>Your cart <span id="cartCount">0</span></h2><div id="cartItems" class="cart-items"></div><div class="cart-total"><span>Product subtotal</span><strong id="cartTotal"></strong></div><p id="cartError" class="form-error" role="alert"></p><button id="cartContinue" class="button primary full-button">Continue</button></aside></div></section>
-<section id="step2" class="step"><div class="section-heading"><p class="eyebrow">DELIVERY DETAILS</p><h1>Your receiving conditions</h1><p>Choose a hypothetical delivery location. For the questions below, answer about your actual receiving situation.</p></div>
+<section id="step2" class="step"><div class="section-heading"><p class="eyebrow">DELIVERY DETAILS</p><h1>Your receiving conditions</h1><p>Choose your delivery location and receiving method.</p></div>
 <form id="deliveryForm" class="form-card" novalidate>
-<div class="model-note"><strong>A hypothetical location, your real receiving conditions</strong><br>The map provides a simulated delivery destination. No home address, absence schedule, name, or access code is required.</div>
-<div class="location-layout"><div class="location-fields"><label class="field-group"><span>Hypothetical delivery location <em>*</em></span><select name="destination_id" id="destinationSelect" required><option value="">Please select</option><option value="simulated">Simulated location in Taito, Tokyo</option></select></label><p class="availability-hint">Select a point on the map or use the list. This is not a request for your home address.</p></div><div id="destinationMap"><p class="availability-hint">Loading the location map…</p></div></div>
+
+<div class="location-layout"><div class="location-fields"><label class="field-group"><span>Delivery location <em>*</em></span><select name="destination_id" id="destinationSelect" required><option value="">Please select</option><option value="simulated">Taito, Tokyo</option></select></label><p class="availability-hint">Select a point on the map or use the list.</p></div><div id="destinationMap"><p class="availability-hint">Loading the location map…</p></div></div>
 <h2 class="form-subheading">Home and receiving access</h2><div class="form-grid">
 ${selectField('housing_type','Housing type',[['detached','Detached house'],['apartment','Apartment / condominium'],['dormitory_other','Dormitory / other']])}
 </div>
@@ -85,8 +88,8 @@ ${selectField('housing_type','Housing type',[['detached','Detached house'],['apa
 ].map(([value,title,description])=>`<label><input type="radio" name="reception_method" value="${value}" required><span><b>${title}</b><small>${description}</small></span></label>`).join('')}</div></fieldset>
 <p id="deliveryError" class="form-error" role="alert"></p><div class="action-row"><button class="button secondary" type="button" data-back="1">Back to products</button><button class="button primary" type="submit">View delivery options</button></div></form></section>
 <section id="step3" class="step"><div class="section-heading"><p class="eyebrow">DELIVERY OPTIONS</p><h1>Choose your delivery option</h1><p>Compare the services below and select the option you prefer.</p></div><div id="deliveryNotice" class="model-note"></div><div id="initialMessage" hidden></div><div id="deliveryOptions" class="delivery-options taito-cards"></div><p id="optionError" class="form-error" role="alert"></p><div class="action-row"><button class="button secondary" type="button" data-back="2">Back to receiving conditions</button><button id="optionContinue" class="button primary">Next</button></div></section>
-<section id="step4" class="step"><div class="section-heading"><p class="eyebrow">ORDER REVIEW</p><h1>Review your choice</h1><p>Confirming completes this task. No order will be placed and no payment will be taken.</p></div><div class="checkout-layout"><div><article class="review-card"><h2>Products and receiving conditions</h2><div id="cartSummary" class="mini-cart"></div><dl id="deliverySummary"></dl></article><article class="review-card"><h2>Selected delivery</h2><div id="optionSummary"></div></article></div><aside class="order-total"><div id="reviewTotal"></div><button id="confirmOrder" class="button primary full-button">Confirm and complete this task</button><p>Your choice will be saved for this study.</p></aside></div></section>
-<section id="step5" class="step"><div class="section-heading"><p class="eyebrow">FINAL QUESTIONNAIRE</p><h1>A few final questions</h1><p>All 12 choice tasks are complete. Please answer these questions once to finish the study.</p></div><form id="surveyForm" novalidate><article class="survey-section"><span class="section-number">01</span><h2>Shopping preferences and experience</h2>${traits.map(([name,title])=>likert(name,title)).join('')}${selectField('shopping_frequency','Monthly online shopping frequency',[['0','0 orders'],['1','1–2 orders'],['2','3–5 orders'],['3','6–9 orders'],['4','10 or more orders']],'Average over the last 3 months. Include physical goods; exclude restaurant delivery and digital products.')}</article>
+<section id="step4" class="step"><div class="section-heading"><p class="eyebrow">ORDER REVIEW</p><h1>Review your choice</h1></div><div class="checkout-layout"><div><article class="review-card"><h2>Products and receiving conditions</h2><div id="cartSummary" class="mini-cart"></div><dl id="deliverySummary"></dl></article><article class="review-card"><h2>Selected delivery</h2><div id="optionSummary"></div></article></div><aside class="order-total"><div id="reviewTotal"></div><button id="confirmOrder" class="button primary full-button">Confirm selection</button></aside></div></section>
+<section id="step5" class="step"><div class="section-heading"><p class="eyebrow">FINAL QUESTIONNAIRE</p><h1>A few final questions</h1><p>Please answer a few questions about your shopping preferences and experience.</p></div><form id="surveyForm" novalidate><article class="survey-section"><span class="section-number">01</span><h2>Shopping preferences and experience</h2>${traits.map(([name,title])=>likert(name,title)).join('')}${selectField('shopping_frequency','Monthly online shopping frequency',[['0','0 orders'],['1','1–2 orders'],['2','3–5 orders'],['3','6–9 orders'],['4','10 or more orders']],'Average over the last 3 months. Include physical goods; exclude restaurant delivery and digital products.')}</article>
 <article class="survey-section"><span class="section-number">02</span><h2>About you</h2><div class="form-grid">
 ${selectField('age_group','Age group',[['18_24','18–24'],['25_34','25–34'],['35_44','35–44'],['45_54','45–54'],['55_64','55–64'],['65_plus','65 or above'],['prefer_not','Prefer not to say']])}
 ${selectField('gender','Gender',[['female','Female'],['male','Male'],['other','Other'],['prefer_not','Prefer not to say']])}
@@ -94,12 +97,12 @@ ${selectField('employment','Employment / activity status',[['employee','Employee
 ${selectField('work_arrangement','Work / study arrangement',[['onsite','Mostly on site'],['remote','Mostly from home'],['hybrid','Hybrid'],['na','Not applicable']])}
 ${selectField('household_size','Household size',[['1','1 person'],['2','2 people'],['3','3 people'],['4_plus','4 or more people']])}
 </div><p class="availability-hint">Housing type was recorded with your receiving conditions.</p></article>
-<article class="survey-section"><span class="section-number">03</span><h2>Your experience</h2>${likert('reuse_intention','I would use this website again when purchasing similar products.')}${likert('choice_satisfaction','Overall, I am satisfied with the delivery choices I made in this study.')}</article>
+<article class="survey-section"><span class="section-number">03</span><h2>Your experience</h2>${likert('reuse_intention','I would use this website again when purchasing similar products.')}${likert('choice_satisfaction','Overall, I am satisfied with my delivery choices.')}</article>
 <p id="surveyError" class="form-error" role="alert"></p><div class="action-row end"><button id="submitSurvey" class="button primary" type="submit">Submit and finish</button></div></form></section>
-<section id="step6" class="step complete-panel"><div class="complete-icon">✓</div><p class="eyebrow">PROGRESS SAVED</p><h1 id="completeTitle"></h1><p id="completeMessage"></p><p id="submissionStatus" class="submission-status" aria-live="polite"></p><div class="complete-actions"><button id="nextTask" class="button primary">Continue to the next task</button><button id="openSurvey" class="button primary" hidden>Complete the final questionnaire</button><button id="downloadJson" class="button secondary">Download JSON</button><button id="downloadCsv" class="button secondary">Download choice data (CSV)</button><button id="retryUpload" class="button secondary" hidden>Retry saving online</button></div></section>
+<section id="step6" class="step complete-panel"><div class="complete-icon">✓</div><p class="eyebrow">PROGRESS SAVED</p><h1 id="completeTitle"></h1><p id="completeMessage"></p><p id="submissionStatus" class="submission-status" aria-live="polite"></p><div class="complete-actions"><button id="nextTask" class="button primary">Continue shopping</button><button id="openSurvey" class="button primary" hidden>Continue to the questionnaire</button><button id="downloadJson" class="button secondary">Download JSON</button><button id="downloadCsv" class="button secondary">Download choice data (CSV)</button><button id="retryUpload" class="button secondary" hidden>Retry saving online</button></div></section>
 <aside id="researchPanel" class="model-note" hidden></aside>
-</main><footer><span>Delivery choice research prototype</span><span>Study version ${SAFE(VERSION)}</span></footer>
-<dialog id="followupDialog" aria-labelledby="followupQuestion"><div class="window-bar"><span class="window-dot red" aria-hidden="true"></span><span class="window-dot yellow" aria-hidden="true"></span><span class="window-dot green" aria-hidden="true"></span><span class="window-divider" aria-hidden="true"></span></div><div class="modal-content"><h2 id="followupQuestion"></h2><div id="followupSummary" class="offer-summary"></div><p id="offerNotice" class="availability-hint" hidden></p><div class="modal-actions"><button id="keepExpress" class="button secondary">Keep express delivery</button><button id="acceptFollowup" class="button primary"></button></div></div></dialog>`;
+</main><footer><span>Daily Essentials</span></footer>
+<dialog id="followupDialog" aria-labelledby="followupQuestion"><div class="window-bar"><button id="reopenFollowup" class="button secondary" type="button">Open in a separate window</button><span id="popupStatus" role="status"></span></div><div class="modal-content"><h2 id="followupQuestion"></h2><div id="followupSummary" class="offer-summary"></div><p id="offerNotice" class="availability-hint" hidden></p><div class="modal-actions"><button id="keepExpress" class="button secondary">Keep express delivery</button><button id="acceptFollowup" class="button primary"></button></div></div></dialog>`;
 
 function showStep(n) {
   if (active() && n <= 4) active().current_step = n;
@@ -111,8 +114,8 @@ function showStep(n) {
   $('progressCount').textContent = `${Math.min(n,4)} / 4`;
   $('progressBar').style.width = `${Math.min(n,4)*25}%`;
   document.querySelectorAll('[data-progress-step]').forEach(el => el.classList.toggle('active', +el.dataset.progressStep <= n));
-  $('taskTitle').textContent = active() ? `Task ${active().task_number} of 12` : (study.completed_at ? 'Study complete' : 'Choice tasks complete');
-  $('completedCount').textContent = `${study.tasks.length} / 12 tasks completed`;
+  $('taskTitle').textContent = active() ? `Selection ${active().task_number} of 12` : (study.completed_at ? 'Complete' : 'Selections complete');
+  $('completedCount').textContent = `${study.tasks.length} / 12 selections saved`;
   save();
   window.scrollTo({top:0,behavior:'instant'});
   if (n <= 4) event('page_viewed',{page:n});
@@ -163,13 +166,28 @@ function refreshMap() {
     $('destinationSelect').dispatchEvent(new Event('change',{bubbles:true}));
   }});
   const caption=$('destinationMap').querySelector('.map-caption');
-  if(caption) caption.innerHTML='<span>■ Depot　<span class="purple">●</span> Hypothetical location　<span class="orange">●</span> Selected</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
-  const map=$('destinationMap').querySelector('svg'); if(map) map.setAttribute('aria-label','Hypothetical delivery locations in Taito, Tokyo');
+  if(caption) caption.innerHTML='<span>■ Depot　<span class="purple">●</span> Delivery location　<span class="orange">●</span> Selected</span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>';
+  const map=$('destinationMap').querySelector('svg'); if(map) map.setAttribute('aria-label','Delivery locations in Taito, Tokyo');
   const depot=$('destinationMap').querySelector('.map-label'); if(depot && depot.textContent.includes('拠点')) depot.textContent='Depot';
 }
+// Unconfirmed choices use today's Japan calendar date. Confirmed choices retain
+// their displayed date, even if a participant resumes after midnight.
+function refreshOrderDate(now = new Date()) {
+  const t=active();if(!t || t.initial_confirmed_at)return false;
+  const day=Engine.orderDay(now);
+  if(t.order_calendar_date===day)return false;
+  const previous=t.order_calendar_date || Engine.orderDay(t.order_date);
+  t.order_calendar_date=day;t.order_date=now.toISOString();
+  event('order_date_refreshed',{previous_date:previous,order_calendar_date:day,time_zone:'Asia/Tokyo'});
+  return true;
+}
 function dateLabel(addDays) {
-  const date=new Date(active().order_date); date.setDate(date.getDate()+addDays);
-  return new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',weekday:'short',timeZone:'Asia/Tokyo'}).format(date);
+  return Engine.deliveryDateLabel(active().order_calendar_date || Engine.orderDay(active().order_date),addDays);
+}
+function refreshLiveDates() {
+  if(active()?.current_step!==3 || active().initial_confirmed_at)return false;
+  if(!refreshOrderDate())return false;
+  renderOptions();return true;
 }
 function exposureOptions() {
   const price=Engine.fees(active().condition,CONFIG);
@@ -180,16 +198,17 @@ function exposureOptions() {
 }
 function renderOptions() {
   const t=active(); if(!t) return;
+  refreshOrderDate();
   if(!t.exposures.length) {
     t.exposures=exposureOptions();
-    event('initial_options_shown',{options:t.exposures,initial_intervention:t.condition.initial});
+    event('initial_options_shown',{options:t.exposures,initial_intervention:t.condition.initial,order_calendar_date:t.order_calendar_date,time_zone:'Asia/Tokyo'});
   }
   if(t.condition.initial==='default' && !t.default_applied && !t.initial_confirmed_at) {
     t.selection='flexible_3d'; t.default_applied=true;
     event('default_applied',{alternative:'flexible_3d'});
   }
   const price=Engine.fees(t.condition,CONFIG);
-  $('deliveryNotice').textContent=`For this task, imagine placing your order today (${dateLabel(0)}).`;
+  $('deliveryNotice').textContent=`Order date: ${dateLabel(0)}.`;
   if(t.delivery.reception_method==='convenience_pickup')$('deliveryNotice').textContent+=' The delivery window refers to arrival at the pickup point, not your collection time.';
   const type=t.condition.initial;
   $('initialMessage').hidden=!['environmental','driver_workload'].includes(type);
@@ -205,7 +224,7 @@ function renderOptions() {
   $('expressWindow').onchange=e=>{t.express_window=e.target.value;event('express_window_selected',{window_id:e.target.value});};
   save();
 }
-function showFollowup() {
+function showFollowup(openWindow = false) {
   const t=active(); if(!t?.pending_followup) return;
   const offer=t.condition.followup==='alternative_offer';
   const fee=offer?Engine.fees(t.condition,CONFIG).flexible_2d:Engine.fees(t.condition,CONFIG).flexible;
@@ -225,12 +244,54 @@ function showFollowup() {
   lastFocus=document.activeElement;
   if(!$('followupDialog').open) $('followupDialog').showModal();
   $('keepExpress').focus(); save();
+  if(openWindow)openFollowupWindow();
 }
+let followupWindow=null;
+let popupWatcher=null;
+function closeFollowupWindow(){
+  if(popupWatcher){clearInterval(popupWatcher);popupWatcher=null;}
+  if(followupWindow && !followupWindow.closed)followupWindow.close();
+  followupWindow=null;
+}
+function openFollowupWindow(){
+  if(!active()?.pending_followup)return;
+  if(followupWindow && !followupWindow.closed){followupWindow.focus();return;}
+  followupWindow=window.open('followup.html','deliveryFollowup','popup=yes,width=720,height=460,resizable=yes,scrollbars=yes');
+  if(!followupWindow){
+    $('popupStatus').textContent='Allow pop-ups to open a separate window, or choose below.';
+    event('followup_window_blocked');return;
+  }
+  $('popupStatus').textContent='The delivery offer is open in a separate window.';
+  event('followup_window_opened');
+  popupWatcher=setInterval(()=>{
+    if(followupWindow?.closed){
+      clearInterval(popupWatcher);popupWatcher=null;followupWindow=null;
+      if(active()?.pending_followup){
+        $('popupStatus').textContent='Reopen the delivery offer or choose below.';
+        event('followup_window_closed_without_response');
+        $('reopenFollowup').focus();
+      }
+    }
+  },400);
+}
+window.DeliveryFollowup={
+  getData(){
+    const t=active();if(!t?.pending_followup)return null;
+    const offer=t.condition.followup==='alternative_offer';
+    return {language:window.StudyI18n?.language||'en',offer,fee:offer?Engine.fees(t.condition,CONFIG).flexible_2d:Engine.fees(t.condition,CONFIG).flexible};
+  },
+  translate(text){return window.StudyI18n?.translate(text)||text;},
+  setLanguage(value){window.StudyI18n?.setLanguage(value);},
+  respond(accept){if(staleTab || !active()?.pending_followup)return;handleFollowup(Boolean(accept));},
+};
+$('reopenFollowup').onclick=openFollowupWindow;
+window.addEventListener('pagehide',closeFollowupWindow);
 function handleFollowup(accept) {
   try {
     Engine.respond(active(),accept,Engine.fees(active().condition,CONFIG).flexible_2d);
     event('followup_responded',{response:active().followup_response,final_choice:active().final_choice});
     $('followupDialog').close();
+    closeFollowupWindow();
     if(lastFocus?.isConnected) lastFocus.focus();
     renderReview(); showStep(4);
   } catch(error) { $('offerNotice').hidden=false; $('offerNotice').textContent=error.message; }
@@ -252,8 +313,8 @@ function recordedFee(t) {
   return t.final_choice==='flexible_2d' ? t.followup_exposure.fee : t.exposures.find(o=>o.id===t.final_choice).fee;
 }
 function showCheckpoint() {
-  $('completeTitle').textContent=`Task ${study.tasks.length} of 12 completed`;
-  $('completeMessage').textContent=study.tasks.length<12?'Your choice is saved. You may close this window. Open the same website in the same browser to start the next task, or continue below.':'All choices are saved. Complete the final questionnaire to finish the study.';
+  $('completeTitle').textContent=`Selection ${study.tasks.length} of 12 saved`;
+  $('completeMessage').textContent=study.tasks.length<12?'Your selection is saved. Continue when you are ready.':'Your selections are saved. Please complete the final questionnaire.';
   $('nextTask').hidden=study.tasks.length>=12;
   $('openSurvey').hidden=study.tasks.length<12;
   showStep(6); updateTransmissionStatus();
@@ -261,14 +322,14 @@ function showCheckpoint() {
 function startNextTask() {
   if(active()) return;
   if(study.tasks.length>=12) {showSurvey();return;}
-  study.active=Engine.newTask(study); save();
+  study.active=Engine.newTask(study); study.active.ui_revision=UI_REVISION;save();
   study.active.language=study.language||'en';save();
   renderProducts(); restoreForm($('deliveryForm'),study.profile); refreshMap(); showStep(1);
 }
 function showSurvey() {restoreForm($('surveyForm'),study.survey); showStep(5);}
 function showFinished() {
-  $('completeTitle').textContent='Thank you for taking part';
-  $('completeMessage').textContent='All 12 delivery choices and your final questionnaire have been saved.';
+  $('completeTitle').textContent='Thank you';
+  $('completeMessage').textContent='Your selections and questionnaire have been saved.';
   $('nextTask').hidden=true; $('openSurvey').hidden=true;
   showStep(6);updateTransmissionStatus();
 }
@@ -281,7 +342,7 @@ function submissionForTask(t) {
   const finalPrice=recordedFee(t);
   return {participant_id:study.participant_id,session_id:`${study.session_id}:task:${t.task_number}`,survey_version:t.survey_version||VERSION,
     assigned_condition:t.condition.id,selected_option_id:t.final_choice,cart_items:t.cart,
-    delivery_information:{...t.delivery,task_number:t.task_number,order_date:t.order_date,language:t.language||'en',language_history:t.language_history||[]},
+    delivery_information:{...t.delivery,task_number:t.task_number,order_date:t.order_date,order_calendar_date:t.order_calendar_date,ui_revision:t.ui_revision,language:t.language||'en',language_history:t.language_history||[]},
     option_exposures:[...t.exposures,...(t.followup_exposure?[{...t.followup_exposure,stage:'followup'}]:[])],
     selected_option:{id:t.final_choice,fee:finalPrice,initial_choice:t.initial_choice,initial_express_window:t.initial_express_window,initial_confirmed_at:t.initial_confirmed_at,followup_policy:t.condition.followup,followup_shown:t.followup_shown,followup_response:t.followup_response,final_confirmed_at:t.final_confirmed_at},
     survey_responses:{record_type:'choice_task',task_number:t.task_number},event_log:t.events,
@@ -294,10 +355,10 @@ function submissionForSurvey() {
 function updateTransmissionStatus() {
   const local=['localhost','127.0.0.1','::1','[::1]'].includes(location.hostname);
   const c=remoteConfig();
-  if(local || !c.url || !c.key) { $('submissionStatus').textContent='Saved in this browser. You can download your study data below.'; $('retryUpload').hidden=true; return; }
+  if(local || !c.url || !c.key) { $('submissionStatus').textContent='Your selections are saved. You can download a copy below.'; $('retryUpload').hidden=true; return; }
   const records=study.tasks.length+(study.completed_at?1:0);
   const sent=Object.values(study.transmission).filter(x=>x.status==='sent').length;
-  $('submissionStatus').textContent=sent===records?'Saved in this browser and sent to the study database.':`Saved in this browser. ${sent} of ${records} records sent online. You can retry or download a backup.`;
+  $('submissionStatus').textContent=sent===records?'Your selections have been saved online.':`Saved in this browser. ${sent} of ${records} records sent online. You can retry or download a backup.`;
   $('retryUpload').hidden=sent===records;
 }
 async function flushSubmissions() {
@@ -331,7 +392,7 @@ function choiceRows() {
       initial_choice:o.id===t.initial_choice?1:0,final_choice:o.id===t.final_choice?1:0,
       initial_intervention:t.condition.initial,followup_policy:t.condition.followup,followup_shown:t.followup_shown?1:0,
       followup_response:t.followup_response,selected_window:t.initial_express_window,initial_confirmed_at:t.initial_confirmed_at,final_confirmed_at:t.final_confirmed_at,
-      ...t.delivery,...Object.fromEntries(Object.entries(study.survey||{}).map(([key,value])=>[`post_${key}`,value])),language:t.language||'en',survey_version:t.survey_version||VERSION}));
+      ...t.delivery,...Object.fromEntries(Object.entries(study.survey||{}).map(([key,value])=>[`post_${key}`,value])),language:t.language||'en',ui_revision:t.ui_revision,order_calendar_date:t.order_calendar_date,survey_version:t.survey_version||VERSION}));
   });
 }
 function download(filename,content,type) {
@@ -351,10 +412,11 @@ $('deliveryForm').onsubmit=e=>{
 };
 $('optionContinue').onclick=()=>{
   try {
+    if(refreshLiveDates()){$('optionError').textContent='The date has changed. Please review the delivery dates and select Next again.';return;}
     Engine.recordInitial(active(),active().selection,active().express_window);
     event('initial_choice_confirmed',{choice:active().initial_choice,window_id:active().initial_express_window});
     // Prevent edits behind the modal after the first committed decision.
-    if(active().pending_followup)showFollowup();else {renderReview();showStep(4);}
+    if(active().pending_followup)showFollowup(true);else {renderReview();showStep(4);}
   } catch(error) {$('optionError').textContent=error.message;}
 };
 $('keepExpress').onclick=()=>handleFollowup(false);
@@ -407,11 +469,13 @@ window.addEventListener('storage',e=>{
   staleTab=true;
   // Avoid concurrent tabs overwriting a newer task or creating reload loops.
   $('storageWarning').hidden=false;
-  $('storageWarning').innerHTML='This study was updated in another tab. Continue in one tab only. <button id="reloadStudy" class="button secondary">Reload this tab</button>';
+  $('storageWarning').innerHTML='Your progress was updated in another tab. Continue in one tab only. <button id="reloadStudy" class="button secondary">Reload this tab</button>';
   document.querySelectorAll('form input,form select,form button,.step button').forEach(el=>el.disabled=true);
   $('reloadStudy').onclick=()=>location.reload();
 });
-document.addEventListener('visibilitychange',()=>{event(document.hidden?'tab_hidden':'tab_visible');});
+document.addEventListener('visibilitychange',()=>{event(document.hidden?'tab_hidden':'tab_visible');if(!document.hidden)refreshLiveDates();});
+window.addEventListener('focus',refreshLiveDates);
+setInterval(refreshLiveDates,15000);
 
 renderProducts();
 restoreForm($('deliveryForm'),active()?.delivery||study.profile);
@@ -428,7 +492,7 @@ void flushSubmissions();
 fetch('data/taito-network.json').then(r=>{if(!r.ok)throw Error('Map unavailable');return r.json();}).then(data=>{
   network=data;
   const current=$('destinationSelect').value;
-  $('destinationSelect').insertAdjacentHTML('beforeend',data.points.filter(p=>p.id!=='depot'&&p.kind!=='background').map(p=>`<option value="${SAFE(p.id)}">${SAFE(p.name)} (hypothetical)</option>`).join(''));
+  $('destinationSelect').insertAdjacentHTML('beforeend',data.points.filter(p=>p.id!=='depot'&&p.kind!=='background').map(p=>`<option value="${SAFE(p.id)}">${SAFE(p.name)}</option>`).join(''));
   const selected=active()?.delivery?.destination_id||study.profile.destination_id||current;
   $('destinationSelect').value=selected;refreshMap();
-}).catch(()=>{$('destinationMap').innerHTML='<p class="availability-hint">The map could not be loaded. You can continue using the simulated location in the list.</p>';});
+}).catch(()=>{$('destinationMap').innerHTML='<p class="availability-hint">The map could not be loaded. Please choose a location from the list.</p>';});

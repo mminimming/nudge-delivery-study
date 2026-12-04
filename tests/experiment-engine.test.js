@@ -58,3 +58,10 @@ test('the 2-day offer inherits the Flexible fee, including the monetary discount
  engine.respond(s.active,true,engine.fees(s.active.condition,inherited).flexible_2d);
  assert.equal(s.active.final_choice,'flexible_2d');
 });
+test('order dates follow the current Japan day across UTC midnight boundaries',()=>{
+ assert.equal(engine.orderDay('2026-12-04T14:59:59Z'),'2026-12-04');
+ assert.equal(engine.orderDay('2026-12-04T15:00:00Z'),'2026-12-05');
+ assert.equal(engine.deliveryDateLabel('2026-12-31',1),'Fri 1 Jan');
+ assert.equal(engine.deliveryDateLabel('2028-02-28',1),'Tue 29 Feb');
+ assert.match(engine.deliveryDateLabel('2026-12-04',1,'ja'),/12[\/月]5/);
+});

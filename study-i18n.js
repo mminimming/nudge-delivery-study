@@ -5,7 +5,7 @@
   let language='en';try{language=localStorage.getItem(LANGUAGE_KEY)||'en';}catch{}
   if(!['en','ja'].includes(language))language='en';
   const pairs=[
-    ['Delivery Study','配送選択研究'],
+    ['Daily Essentials','Daily Essentials'],['CHECKOUT','チェックアウト'],
     ['Simulated shopping · No payment or actual delivery','模擬ショッピング・実際の決済や配送はありません'],
     ['DELIVERY CHOICE STUDY','配送選択に関する調査'],
     ['Products','商品選択'],['Receiving conditions','受取方法'],['Delivery options','配送方法'],['Review','注文確認'],['Complete','完了'],
@@ -89,6 +89,26 @@
     ['Loading your saved progress…','保存された進行状況を読み込み中…'],
     ['The delivery window refers to arrival at the pickup point, not your collection time.','配送時間帯はコンビニへの到着時間を示し、ご自身が受け取りに行く時間ではありません。']
   ];
+  pairs.push(
+    ['Choose your delivery location and receiving method.','お届け先と受取方法を選択してください。'],
+    ['Delivery location','お届け先'],['Taito, Tokyo','東京都台東区'],
+    ['Select a point on the map or use the list.','地図上の地点、または一覧から選択してください。'],
+    ['Confirm selection','選択を確定する'],['Selections complete','配送方法の選択完了'],
+    ['Please answer a few questions about your shopping preferences and experience.','買い物に関する意識と今回の体験についてお答えください。'],
+    ['Overall, I am satisfied with my delivery choices.','自分が選んだ配送方法に、全体として満足している。'],
+    ['Continue shopping','買い物を続ける'],['Continue to the questionnaire','アンケートに進む'],
+    ['Your selection is saved. Continue when you are ready.','選択内容を保存しました。準備ができたら次へお進みください。'],
+    ['Your selections are saved. Please complete the final questionnaire.','選択内容を保存しました。最後にアンケートにお答えください。'],
+    ['Thank you','ありがとうございました'],['Your selections and questionnaire have been saved.','選択内容とアンケートを保存しました。'],
+    ['Your selections are saved. You can download a copy below.','選択内容を保存しました。以下からダウンロードできます。'],
+    ['Your selections have been saved online.','選択内容をオンラインで保存しました。'],
+    ['The map could not be loaded. Please choose a location from the list.','地図を読み込めませんでした。一覧からお届け先を選択してください。'],
+    ['Open in a separate window','別ウィンドウで開く'],
+    ['Allow pop-ups to open a separate window, or choose below.','ポップアップを許可して別ウィンドウを開くか、以下から選択してください。'],
+    ['The delivery offer is open in a separate window.','別ウィンドウに配送方法を表示しています。'],
+    ['Reopen the delivery offer or choose below.','別ウィンドウを再度開くか、以下から選択してください。'],
+    ['The date has changed. Please review the delivery dates and select Next again.','日付が変わりました。お届け予定日を確認し、もう一度「次へ」を選択してください。']
+  );
   const dictionary=new Map(pairs);
   const snippets=[...pairs].filter(([en])=>en.length>=9).sort((a,b)=>b[0].length-a[0].length);
   const textState=new WeakMap();
@@ -102,7 +122,11 @@
     const original=text.trim();let result=dictionary.get(original);
     if(result===undefined){
       let match;
-      if((match=original.match(/^Task (\d+) of 12 completed$/)))result=`課題 ${match[1]} / 12 が完了しました`;
+      if((match=original.match(/^Selection (\d+) of 12 saved$/)))result=`選択 ${match[1]} / 12 を保存しました`;
+      else if((match=original.match(/^Selection (\d+) of 12$/)))result=`配送選択 ${match[1]} / 12`;
+      else if((match=original.match(/^(\d+) \/ 12 selections saved$/)))result=`${match[1]} / 12 選択済み`;
+      else if(original.startsWith('Order date: '))result=original.replace('Order date: ','ご注文日：');
+      else if((match=original.match(/^Task (\d+) of 12 completed$/)))result=`課題 ${match[1]} / 12 が完了しました`;
       else if((match=original.match(/^Task (\d+) of 12$/)))result=`課題 ${match[1]} / 12`;
       else if((match=original.match(/^(\d+) \/ 12 tasks completed$/)))result=`${match[1]} / 12 課題完了`;
       else if(original.startsWith('For this task, imagine placing your order today ('))result=original.replace('For this task, imagine placing your order today (','この課題では、本日（').replace(').','）に注文するものとします。');
@@ -155,7 +179,7 @@
   document.querySelector('#followupDialog .window-bar').append(modalWidget);
   function setLanguage(value,notify=true){
     language=value;try{localStorage.setItem(LANGUAGE_KEY,value);}catch{}
-    document.documentElement.lang=value;document.title=value==='ja'?'配送選択研究':'Delivery Study';
+    document.documentElement.lang=value;document.title='Daily Essentials';
     localize(document.body);selector.value=value;modalSelector.value=value;
     if(notify)window.dispatchEvent(new CustomEvent('study-language-changed',{detail:{language:value}}));
   }

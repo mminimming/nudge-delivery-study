@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><base href="../"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="shop-and-map.css"><link rel="stylesheet" href="online-submission.css"><link rel="stylesheet" href="japan-checkout.css"><link rel="stylesheet" href="taito-delivery.css"><link rel="stylesheet" href="experiment.css">
+<script src="config.js"></script><script src="delivery-ui.js"></script><script src="experiment-config.js"></script><script src="experiment-engine.js"></script>
+<script>
+// An isolated localhost-only fixture. It never replaces production progress.
+if(!['localhost','127.0.0.1'].includes(location.hostname))throw Error('Local test fixture only');
+const fixture=DeliveryExperiment.createStudy('popup-fixture',DELIVERY_EXPERIMENT_CONFIG.version,()=>.37,()=>crypto.randomUUID());
+const index=fixture.sequence.findIndex(c=>c.initial==='monetary'&&c.followup==='alternative_offer');
+[fixture.sequence[0],fixture.sequence[index]]=[fixture.sequence[index],fixture.sequence[0]];
+fixture.active=DeliveryExperiment.newTask(fixture);fixture.active.cart={toothbrush:1};fixture.active.current_step=3;fixture.active.order_date='2026-11-01T00:00:00Z';fixture.active.delivery={destination_id:'simulated',housing_type:'apartment',reception_method:'face_to_face'};
+localStorage.setItem('delivery-study:sequential12:v1',JSON.stringify(fixture));localStorage.setItem('delivery-study:language','en');
+</script>
+<script src="japan-app.js" defer></script><script src="study-i18n.js" defer></script></head><body></body></html>

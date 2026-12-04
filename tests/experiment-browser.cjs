@@ -22,7 +22,7 @@ async function saved(){return page.evaluate(()=>JSON.parse(localStorage.getItem(
   const first=await saved();assert.equal(first.sequence.length,12);assert.equal(new Set(first.sequence.map(c=>c.id)).size,12);
   const participant=first.participant_id;const sequence=JSON.stringify(first.sequence);
   for(let task=1;task<=12;task++){
-   assert.match(await page.locator('#taskTitle').innerText(),new RegExp(`Task ${task} of 12`));
+   assert.match(await page.locator('#taskTitle').innerText(),new RegExp(`Selection ${task} of 12`));
    await page.locator('[data-add="toothbrush"]').click();await page.locator('#cartContinue').click();
    if(task===1){
     await page.selectOption('[name="destination_id"]','simulated');

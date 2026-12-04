@@ -14,6 +14,13 @@
     }
     return result;
   }
+  function orderDay(now = new Date()) {
+    return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
+  }
+  function deliveryDateLabel(day,addDays,language='en') {
+    const date=new Date(`${day}T12:00:00Z`);date.setUTCDate(date.getUTCDate()+addDays);
+    return new Intl.DateTimeFormat(language==='ja'?'ja-JP':'en-GB',{month:language==='ja'?'numeric':'short',day:'numeric',weekday:'short',timeZone:'UTC'}).format(date);
+  }
   function createStudy(participantId, version, random, uuid) {
     return {participant_id: participantId, session_id: uuid(), survey_version: version,
       started_at: new Date().toISOString(), sequence: shuffle(conditions, random), tasks: [],
@@ -64,5 +71,5 @@
     study.active = null;
     return true;
   }
-  return {initials, followups, conditions, shuffle, createStudy, newTask, fees, recordInitial, respond, completeTask};
+  return {orderDay, deliveryDateLabel, initials, followups, conditions, shuffle, createStudy, newTask, fees, recordInitial, respond, completeTask};
 });
